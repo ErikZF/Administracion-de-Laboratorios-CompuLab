@@ -1,0 +1,43 @@
+# --- Python -------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+.venv/
+venv/
+env/
+.python-version
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# --- Coverage / test output -----------------------------------------------------
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# --- Node / frontend ------------------------------------------------------------
+node_modules/
+npm-debug.log*
+frontend/.vite/
+# NOTE: frontend/dist is intentionally NOT ignored: the committed bundle lets
+# Flask serve the SPA without Node.js installed (see README). The container
+# image and CI always rebuild it from source.
+
+# --- Local data and secrets -----------------------------------------------------
+data/*.db
+data/*.db-*
+*.sqlite3
+.env
+.env.*
+!.env.example
+
+# --- IDE / OS -------------------------------------------------------------------
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
