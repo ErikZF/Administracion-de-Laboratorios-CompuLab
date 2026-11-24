@@ -1,0 +1,7 @@
+# Runtime dependencies (all open source). Pinned for reproducible images;
+# Dependabot proposes upgrades.
+flask==3.1.3
+gunicorn==27.0.1
+# PostgreSQL adapter. The "binary" extra bundles libpq, so no system packages
+# are needed. Imported lazily: SQLite-only runs never load it.
+psycopg[binary]==3.3.9
