@@ -1084,63 +1084,65 @@ export function CoordinatorView({
               noValidate
               onSubmit={(e) => void handleSubmit(e)}
             >
-              <div className="ops-field">
-                <label className="field-label" htmlFor="coord-form-lab">
-                  {t("common.laboratory")}
-                </label>
-                <select
-                  id="coord-form-lab"
-                  className="ops-select"
-                  value={labId}
-                  disabled={isLabCoord}
-                  onChange={(e) => {
-                    setLabId(e.target.value);
-                    setInteracted(true);
-                    setServerError("");
-                  }}
-                  required
-                >
-                  {selectableLabs.map((l) => (
-                    <option key={l.lab_id} value={l.lab_id}>
-                      {getLabDisplayName(l.lab_id, lang, l.name)} ·{" "}
-                      {getLabCampusLabel(l.lab_id, lang, l.campus)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="ops-field">
-                <label
-                  className="field-label"
-                  htmlFor="coord-form-assistant"
-                >
-                  {t("common.assistant")}
-                </label>
-                <select
-                  id="coord-form-assistant"
-                  className="ops-select"
-                  value={assistantId}
-                  onChange={(e) => {
-                    setAssistantId(e.target.value);
-                    setInteracted(true);
-                    setServerError("");
-                  }}
-                  required
-                >
-                  {assistants.map((a) => {
-                    const statusKey = STATUS_LABEL_KEYS[a.status];
-                    const inactiveNote =
-                      a.status !== "ACTIVE"
-                        ? ` · ${statusKey ? t(statusKey) : a.status}`
-                        : "";
-                    return (
-                      <option key={a.assistant_id} value={a.assistant_id}>
-                        {a.full_name} · Cat. {a.category}
-                        {inactiveNote}
+              <div className="ops-field-row">
+                <div className="ops-field">
+                  <label className="field-label" htmlFor="coord-form-lab">
+                    {t("common.laboratory")}
+                  </label>
+                  <select
+                    id="coord-form-lab"
+                    className="ops-select"
+                    value={labId}
+                    disabled={isLabCoord}
+                    onChange={(e) => {
+                      setLabId(e.target.value);
+                      setInteracted(true);
+                      setServerError("");
+                    }}
+                    required
+                  >
+                    {selectableLabs.map((l) => (
+                      <option key={l.lab_id} value={l.lab_id}>
+                        {getLabDisplayName(l.lab_id, lang, l.name)} ·{" "}
+                        {getLabCampusLabel(l.lab_id, lang, l.campus)}
                       </option>
-                    );
-                  })}
-                </select>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="ops-field">
+                  <label
+                    className="field-label"
+                    htmlFor="coord-form-assistant"
+                  >
+                    {t("common.assistant")}
+                  </label>
+                  <select
+                    id="coord-form-assistant"
+                    className="ops-select"
+                    value={assistantId}
+                    onChange={(e) => {
+                      setAssistantId(e.target.value);
+                      setInteracted(true);
+                      setServerError("");
+                    }}
+                    required
+                  >
+                    {assistants.map((a) => {
+                      const statusKey = STATUS_LABEL_KEYS[a.status];
+                      const inactiveNote =
+                        a.status !== "ACTIVE"
+                          ? ` · ${statusKey ? t(statusKey) : a.status}`
+                          : "";
+                      return (
+                        <option key={a.assistant_id} value={a.assistant_id}>
+                          {a.full_name} · Cat. {a.category}
+                          {inactiveNote}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
               </div>
 
               <div
@@ -1214,8 +1216,10 @@ export function CoordinatorView({
 
                     <div className="ops-band-label">{t("coord.availLabel")}</div>
                     <div className="ops-slot-list">
-                      {(selectedAssistant.availability || []).length > 0 ? (
-                        selectedAssistant.availability.map((block, index) => {
+                      {(selectedAssistant.availability || []).filter((b) => b.weekday < 5).length > 0 ? (
+                        selectedAssistant.availability
+                          .filter((b) => b.weekday < 5)
+                          .map((block, index) => {
                           const shortDay =
                             shortWeekdays[block.weekday] ||
                             block.weekday_label.slice(0, 3);
