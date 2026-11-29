@@ -979,3 +979,18 @@ export const LAB_ROOM_LABELS_BY_LANG: Record<Language, Record<string, string>> =
     "LAB-SJ1": "San Carlos • Laboratorio Computación",
   },
 };
+
+export const LAB_CAMPUS_LABELS_BY_LANG: Record<Language, Record<string, string>> = {
+  en: {
+    "LAB-C1": "Cartago • B3",
+    "LAB-C2": "Cartago • B3",
+    "LAB-SJ2": "Cartago • B3",
+    "LAB-SJ1": "San Carlos",
+  },
+  es: {
+    "LAB-C1": "Cartago • B3",
+    "LAB-C2": "Cartago • B3",
+    "LAB-SJ2": "Cartago • B3",
+    "LAB-SJ1": "San Carlos",
+  },
+};

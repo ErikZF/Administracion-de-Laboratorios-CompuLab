@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useLanguage } from "../i18n/LanguageContext";
 import type { TranslationKey } from "../i18n/translations";
 import type { StateSnapshotResponse } from "../types/api";
+import { getLabDisplayName } from "../utils/format";
 
 interface LabRulesModalProps {
   open: boolean;
@@ -233,7 +234,7 @@ export function MyBookingsModal({
                       <div className="booking-log-top">
                         <strong>{benchLabel}</strong>
                         <span className="booking-log-lab">
-                          {l ? l.name : r.lab_id}
+                          {getLabDisplayName(r.lab_id, lang, l?.name)}
                         </span>
                       </div>
                       <div className="booking-log-meta">

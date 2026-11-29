@@ -4,7 +4,11 @@ import type { ToastOptions } from "../components/ToastRegion";
 import { useLanguage } from "../i18n/LanguageContext";
 import type { TranslateFn } from "../i18n/translations";
 import type { ClosureDTO, StateSnapshotResponse } from "../types/api";
-import { formatCRC } from "../utils/format";
+import {
+  formatCRC,
+  getLabCampusLabel,
+  getLabDisplayName,
+} from "../utils/format";
 
 interface ParsedPeriod {
   year: number;
@@ -623,8 +627,12 @@ export function SupportView({
                         return (
                           <tr key={lab.lab_id}>
                             <td>
-                              <div className="ops-cell-primary">{lab.name}</div>
-                              <div className="ops-cell-sub">{lab.campus}</div>
+                              <div className="ops-cell-primary">
+                                {getLabDisplayName(lab.lab_id, lang, lab.name)}
+                              </div>
+                              <div className="ops-cell-sub">
+                                {getLabCampusLabel(lab.lab_id, lang, lab.campus)}
+                              </div>
                             </td>
                             <td>
                               <span

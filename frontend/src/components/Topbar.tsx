@@ -3,6 +3,7 @@ import { useLanguage } from "../i18n/LanguageContext";
 import type { RoleId, StateSnapshotResponse } from "../types/api";
 import {
   getInitials,
+  getLabDisplayName,
   getPersonasForRole,
   ROLES,
 } from "../utils/format";
@@ -73,10 +74,11 @@ function formatNotifDate(isoDate: string, lang: "en" | "es"): string {
 
 function resolveLabLabel(
   labId: string,
-  data: StateSnapshotResponse | null
+  data: StateSnapshotResponse | null,
+  lang: "en" | "es"
 ): string {
   const lab = data?.labs?.find((l) => l.lab_id === labId);
-  return lab ? lab.name : labId;
+  return getLabDisplayName(labId, lang, lab?.name);
 }
 
 function resolveRecipientLabel(
@@ -110,7 +112,7 @@ function formatNotificationBody(
   if (resConfirmed) {
     const [, , machineCode, labId, isoDate, start, end] = resConfirmed;
     const bench = formatBenchNumber(machineCode);
-    const labName = resolveLabLabel(labId, data);
+    const labName = resolveLabLabel(labId, data, lang);
     const dateLabel = formatNotifDate(isoDate, lang);
     return lang === "es"
       ? `Banco ${bench} en ${labName} · ${dateLabel}, ${start}–${end}`
@@ -134,7 +136,7 @@ function formatNotificationBody(
   );
   if (shiftAssigned) {
     const [, , labId, isoDate, start, end] = shiftAssigned;
-    const labName = resolveLabLabel(labId, data);
+    const labName = resolveLabLabel(labId, data, lang);
     const dateLabel = formatNotifDate(isoDate, lang);
     return lang === "es"
       ? `${labName} · ${dateLabel}, ${start}–${end}`
@@ -206,7 +208,7 @@ export function Topbar({
     };
   }, []);
 
-  const personas = getPersonasForRole(data, activeRole, t);
+  const personas = getPersonasForRole(data, activeRole, t, lang);
   const activePersona =
     personas.find((p) => p.id === selectedPersonaId) || personas[0] || null;
   const avatarText = activePersona ? getInitials(activePersona.name) : "--";

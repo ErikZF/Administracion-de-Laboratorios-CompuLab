@@ -16,7 +16,13 @@ import type {
   IsoWeekTuple,
   StateSnapshotResponse,
 } from "../types/api";
-import { formatHours, isWeekendIso, nextWeekdayIso } from "../utils/format";
+import {
+  formatHours,
+  getLabCampusLabel,
+  getLabDisplayName,
+  isWeekendIso,
+  nextWeekdayIso,
+} from "../utils/format";
 
 const STATUS_LABEL_KEYS: Record<string, TranslationKey> = {
   ACTIVE: "coord.status.ACTIVE",
@@ -682,7 +688,9 @@ export function CoordinatorView({
     : null;
   const subtitleText = activeCoord
     ? `${activeCoord.full_name} · ${
-        activeCoordLab ? activeCoordLab.name : t("persona.coordination")
+        activeCoordLab
+          ? getLabDisplayName(activeCoordLab.lab_id, lang, activeCoordLab.name)
+          : t("persona.coordination")
       }`
     : t("coord.subtitleFallback");
 
@@ -787,7 +795,7 @@ export function CoordinatorView({
             <div className="cal-header-row">
               <div className="cal-title-group">
                 <span className="ops-cell-primary">
-                  {selectedLabObj?.name || labId}
+                  {getLabDisplayName(labId, lang, selectedLabObj?.name)}
                 </span>
                 <div className="cal-kpis" id="coord-shift-count">
                   <span className="cal-kpi-pill">
@@ -1094,7 +1102,8 @@ export function CoordinatorView({
                 >
                   {selectableLabs.map((l) => (
                     <option key={l.lab_id} value={l.lab_id}>
-                      {l.name} · {l.campus}
+                      {getLabDisplayName(l.lab_id, lang, l.name)} ·{" "}
+                      {getLabCampusLabel(l.lab_id, lang, l.campus)}
                     </option>
                   ))}
                 </select>

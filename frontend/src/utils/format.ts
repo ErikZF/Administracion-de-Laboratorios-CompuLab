@@ -1,10 +1,42 @@
 import {
+  COORD_TAB_LABELS_BY_LANG,
+  LAB_CAMPUS_LABELS_BY_LANG,
+  LAB_ROOM_LABELS_BY_LANG,
   SHORT_WEEKDAYS_SUNDAY_FIRST,
   type Language,
   type TranslateFn,
   type TranslationKey,
 } from "../i18n/translations";
 import type { RoleId, StateSnapshotResponse } from "../types/api";
+
+export function getLabDisplayName(
+  labId: string,
+  lang: Language,
+  fallbackName?: string
+): string {
+  return COORD_TAB_LABELS_BY_LANG[lang]?.[labId] || fallbackName || labId;
+}
+
+export function getLabCampusLabel(
+  labId: string,
+  lang: Language,
+  fallbackCampus?: string
+): string {
+  return LAB_CAMPUS_LABELS_BY_LANG[lang]?.[labId] || fallbackCampus || "";
+}
+
+export function getLabFullLabel(
+  labId: string,
+  lang: Language,
+  fallbackName?: string,
+  fallbackCampus?: string
+): string {
+  if (LAB_ROOM_LABELS_BY_LANG[lang]?.[labId]) {
+    return LAB_ROOM_LABELS_BY_LANG[lang][labId];
+  }
+  const name = fallbackName || labId;
+  return fallbackCampus ? `${fallbackCampus} • ${name}` : name;
+}
 
 export interface RoleOption {
   id: RoleId;
@@ -99,7 +131,8 @@ export function normalizeSearch(value: string | null | undefined): string {
 export function getPersonasForRole(
   data: StateSnapshotResponse | null,
   role: RoleId,
-  t?: TranslateFn
+  t?: TranslateFn,
+  lang: Language = "es"
 ): PersonaOption[] {
   if (!data) return [];
   const inactiveText = t ? t("persona.inactive") : "Inactive";
@@ -134,7 +167,9 @@ export function getPersonasForRole(
       return {
         id: c.coordinator_id,
         name: c.full_name,
-        meta: lab ? lab.name : c.assigned_lab_id || coordText,
+        meta: lab
+          ? getLabDisplayName(lab.lab_id, lang, lab.name)
+          : c.assigned_lab_id || coordText,
       };
     });
   }

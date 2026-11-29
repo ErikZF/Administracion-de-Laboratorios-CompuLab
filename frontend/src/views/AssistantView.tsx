@@ -11,7 +11,11 @@ import type {
   ShiftDTO,
   StateSnapshotResponse,
 } from "../types/api";
-import { getShortWeekdayFromIso } from "../utils/format";
+import {
+  getLabCampusLabel,
+  getLabDisplayName,
+  getShortWeekdayFromIso,
+} from "../utils/format";
 
 type AssistantTab = "ops" | "stations" | "history";
 
@@ -336,7 +340,7 @@ export function AssistantView({
   const eligibleNoShows = todaysReservations.filter((r) => r.is_no_show_now).length;
   const assistantLab = labsById.get(assistantLabId);
   const assistantLabName = assistantLab
-    ? assistantLab.name
+    ? getLabDisplayName(assistantLab.lab_id, lang, assistantLab.name)
     : assistantLabId || t("common.laboratory");
 
   // Machine Floorplan data
@@ -379,11 +383,13 @@ export function AssistantView({
       ? labsById.get(targetShift.lab_id)
       : null;
   const shiftLabName = openRecord
-    ? shiftLab?.name || openRecord.lab_id
+    ? getLabDisplayName(openRecord.lab_id, lang, shiftLab?.name)
     : targetShift
-      ? shiftLab?.name || targetShift.lab_id
+      ? getLabDisplayName(targetShift.lab_id, lang, shiftLab?.name)
       : t("asst.noScheduledShifts");
-  const shiftCampus = shiftLab?.campus || "";
+  const shiftCampus = shiftLab
+    ? getLabCampusLabel(shiftLab.lab_id, lang, shiftLab.campus)
+    : "";
   const showSurcharge = Boolean(
     openRecord?.qualifies_for_surcharge ||
       (!openRecord && targetShift?.qualifies_for_surcharge)
@@ -979,7 +985,8 @@ export function AssistantView({
                   >
                     {(data.labs || []).map((l) => (
                       <option key={l.lab_id} value={l.lab_id}>
-                        {l.name} ({l.in_service_count}/{l.total_machines})
+                        {getLabDisplayName(l.lab_id, lang, l.name)} (
+                        {l.in_service_count}/{l.total_machines})
                       </option>
                     ))}
                   </select>
@@ -1065,7 +1072,11 @@ export function AssistantView({
                       <tbody>
                         {monthRecords.map((r) => {
                           const lab = labsById.get(r.lab_id);
-                          const labName = lab ? lab.name : r.lab_id;
+                          const labName = getLabDisplayName(
+                            r.lab_id,
+                            lang,
+                            lab?.name
+                          );
                           return (
                             <tr key={r.record_id}>
                               <td
