@@ -1,0 +1,135 @@
+# 13. Bitácora individual
+
+Cada integrante anotó sus propias sesiones de trabajo: fecha, horario, duración, qué hizo y qué commits salieron de esa sesión. Los números de la columna "Commits" corresponden a la tabla del anexo al final de este capítulo. Las horas están en hora de Costa Rica (UTC-06:00).
+
+## Resumen
+
+| Integrante | Sesiones | Horas | Commits |
+| :--- | :---: | :---: | :---: |
+| Vargas Vargas Neithan | 10 | 31 h 05 min | 24 |
+| Jiménez Mata Johana | 8 | 28 h 45 min | 15 |
+| Zhou Feng Erik | 10 | 31 h 30 min | 28 |
+| **Total** | **28** | **91 h 20 min** | **67** |
+
+## Sesiones
+
+### Vargas Vargas Neithan
+
+| Fecha | Horario | Duración | Qué hice | Commits |
+| :--- | :---: | :---: | :--- | :---: |
+| Lunes 23 nov | 18:30–22:20 | 3 h 50 min | Arranqué el repositorio y bajé el enunciado a requerimientos y alcance. Escribí los casos de uso y los contratos de CU-04, CU-09 y CU-12. | #01, #02, #03, #06 |
+| Martes 24 nov | 07:05–09:10 | 2 h 05 min | Antes de clases dibujé la arquitectura hexagonal y anoté las decisiones importantes como ADRs. | #08, #09 |
+| Martes 24 nov | 17:40–23:40 | 6 h | Implementé el dominio: excepciones, objetos de valor con sus invariantes y las entidades principales. Me costó dejar el turno sin atributos públicos, pero quedó. | #11, #12, #15, #16 |
+| Miércoles 25 nov | 06:50–09:00 | 2 h 10 min | Escribí los servicios de dominio: asignación de turnos, reservas y la consolidación de planilla con el recargo y el tope semanal. | #17 |
+| Miércoles 25 nov | 19:10–23:50 | 4 h 40 min | Documenté el modelo de clases, probé el dominio y armé los DTOs. Cerré el día con los tres casos de uso implementados. | #23, #24, #25, #27 |
+| Jueves 26 nov | 07:00–08:55 | 1 h 55 min | Pruebas de contrato de CU-04: cada poscondición y cada extensión con su caso. | #28 |
+| Jueves 26 nov | 20:15–22:30 | 2 h 15 min | Pruebas de contrato de CU-09. Agregué el caso de turnos seguidos que dejan el laboratorio abierto. | #37 |
+| Viernes 27 nov | 10:30–13:20 | 2 h 50 min | Pruebas de CU-12, incluidos el recargo según la hora de inicio del turno y el tope en semanas que cruzan de mes. Sumé la prueba de punta a punta, las del cambio de estado de máquinas y de las marcas de asistencia, y las de turnos que terminan sin asistente. | #41, #42, #43 |
+| Viernes 27 nov | 20:00–23:05 | 3 h 05 min | Documenté los diagramas de secuencia y de estados. Después escribí las funciones de aptitud para que el build falle si alguien rompe las capas. | #51, #52 |
+| Sábado 28 nov | 09:00–11:15 | 2 h 15 min | Le planté violaciones a propósito a cada función de aptitud para comprobar que las detecta, y dejé un script que corre todo junto. | #53, #54 |
+
+Total: 10 sesiones, 31 h 05 min, 24 commits.
+
+### Jiménez Mata Johana
+
+| Fecha | Horario | Duración | Qué hice | Commits |
+| :--- | :---: | :---: | :--- | :---: |
+| Lunes 23 nov | 20:00–23:15 | 3 h 15 min | Definí los atributos de calidad con escenarios medibles y aterricé las restricciones tecnológicas del TEC: contenedores Linux, PostgreSQL 14 y solo código abierto. | #04, #07 |
+| Miércoles 25 nov | 10:15–12:40 | 2 h 25 min | Hice los dobles de prueba (reloj falso y repositorios en memoria) y los adaptadores de Becas, directorio y notificaciones. | #18, #19 |
+| Miércoles 25 nov | 20:30–23:10 | 2 h 40 min | Revisé los patrones de diseño aplicados en cada capa y los dejé documentados con ejemplos del código. | #26 |
+| Jueves 26 nov | 09:30–13:30 | 4 h | Diseñé la base de datos para PostgreSQL 14 y la pasé a migraciones versionadas, con restricciones para traslapes y meses cerrados. | #29, #30 |
+| Jueves 26 nov | 18:00–23:30 | 5 h 30 min | Implementé la persistencia: SQLite en modo WAL para desarrollo y el adaptador de PostgreSQL con su ejecutor de migraciones. | #36, #38 |
+| Sábado 28 nov | 10:00–14:30 | 4 h 30 min | Pruebas de plataforma y de integración con PostgreSQL. Después empaqueté la aplicación en Docker con gunicorn y healthcheck. | #55, #57 |
+| Sábado 28 nov | 16:45–19:30 | 2 h 45 min | Configuré Docker Compose con PostgreSQL 14, variables de entorno y el Makefile de operaciones. | #60 |
+| Domingo 29 nov | 13:30–17:10 | 3 h 40 min | Agregué el `.dockerignore` para que la imagen no arrastre archivos locales, cerré la evaluación grupal y pasé en limpio la bitácora individual. | #65, #66, #67 |
+
+Total: 8 sesiones, 28 h 45 min, 15 commits.
+
+### Zhou Feng Erik
+
+| Fecha | Horario | Duración | Qué hice | Commits |
+| :--- | :---: | :---: | :--- | :---: |
+| Lunes 23 nov | 19:20–22:40 | 3 h 20 min | Leí el enunciado y bosquejé cómo debería sentirse cada rol. Con eso escribí el capítulo de diseño UX/UI y criterios WCAG 2.1 AA. | #05 |
+| Martes 24 nov | 13:20–15:00 | 1 h 40 min | Con la arquitectura definida, documenté los componentes del sistema, sus interfaces y su acoplamiento. | #10 |
+| Martes 24 nov | 19:00–21:30 | 2 h 30 min | Definí los tipos compartidos con el backend (`contracts/types.ts`) y armé el proyecto de Vite con React y TypeScript. | #13, #14 |
+| Miércoles 25 nov | 14:00–17:20 | 3 h 20 min | Definí los tokens de diseño con tema claro y oscuro, el cliente HTTP con normalización de errores y las traducciones español/inglés. | #20, #21, #22 |
+| Jueves 26 nov | 15:00–18:40 | 3 h 40 min | Escribí las utilidades de fechas, reglas y errores, y con eso los componentes base: modales, barra superior, avisos accesibles y el plano interactivo del laboratorio. | #31, #32, #33, #34, #35 |
+| Viernes 27 nov | 08:30–11:00 | 2 h 30 min | Hice la pantalla de inicio de sesión por rol y el flujo de reserva de máquina en tres pasos (CU-09). | #39, #40 |
+| Viernes 27 nov | 14:10–19:30 | 5 h 20 min | Definí el contrato HTTP, implementé la API web en Flask (rutas REST, configuración, logs, salud, seed y pruebas de integración de la API) y construí las vistas de asistente y coordinador con el calendario semanal de CU-04. | #44, #45, #46, #47, #48, #49, #50 |
+| Sábado 28 nov | 13:00–16:20 | 3 h 20 min | Terminé la vista de soporte (CU-12), conecté todo en App y compilé el bundle de producción. Revisé contraste y navegación con teclado. | #56, #58, #59 |
+| Sábado 28 nov | 17:30–20:30 | 3 h | Configuré el pipeline de CI/CD en GitHub Actions (backend, PostgreSQL, frontend y Docker), publicación en GHCR y Dependabot. | #61, #62 |
+| Domingo 29 nov | 09:40–12:30 | 2 h 50 min | Armé la matriz de trazabilidad (requerimientos, código y pruebas) y consolidé el índice maestro del documento de diseño. | #63, #64 |
+
+Total: 10 sesiones, 31 h 30 min, 28 commits.
+
+## Anexo: commits del repositorio
+
+| # | Fecha y hora (UTC-06:00) | Integrante | Commit |
+| :---: | :--- | :--- | :--- |
+| 01 | lun 23 nov 18:47 | Vargas Vargas Neithan | `chore: initialize repository with README and git settings` |
+| 02 | lun 23 nov 19:06 | Vargas Vargas Neithan | `chore: add package skeleton and runtime dependencies` |
+| 03 | lun 23 nov 20:09 | Vargas Vargas Neithan | `docs: add requirements, context and scope (cap. 01)` |
+| 04 | lun 23 nov 21:33 | Jiménez Mata Johana | `docs: define quality attributes and measurable scenarios (cap. 03)` |
+| 05 | lun 23 nov 21:58 | Zhou Feng Erik | `docs: define UX/UI design rationale and accessibility criteria (cap. 14)` |
+| 06 | lun 23 nov 22:04 | Vargas Vargas Neithan | `docs: document use cases and contracts for CU-04, CU-09 and CU-12 (cap. 02)` |
+| 07 | lun 23 nov 23:02 | Jiménez Mata Johana | `docs: document technological constraints (cap. 04)` |
+| 08 | mar 24 nov 08:14 | Vargas Vargas Neithan | `docs: design hexagonal architecture and layer boundaries (cap. 05)` |
+| 09 | mar 24 nov 08:58 | Vargas Vargas Neithan | `docs: record architecture decisions (cap. 06)` |
+| 10 | mar 24 nov 14:41 | Zhou Feng Erik | `docs: define system components and interfaces (cap. 07)` |
+| 11 | mar 24 nov 18:26 | Vargas Vargas Neithan | `feat(domain): add domain exceptions and package init` |
+| 12 | mar 24 nov 19:48 | Vargas Vargas Neithan | `feat(domain): implement value objects with constructor invariants` |
+| 13 | mar 24 nov 19:57 | Zhou Feng Erik | `feat(contracts): add shared TypeScript API types` |
+| 14 | mar 24 nov 21:12 | Zhou Feng Erik | `chore(frontend): initialize Vite, React and TypeScript setup` |
+| 15 | mar 24 nov 22:37 | Vargas Vargas Neithan | `feat(domain): implement entities with private state and guarded transitions` |
+| 16 | mar 24 nov 23:29 | Vargas Vargas Neithan | `feat(domain): declare external dependencies as Protocol ports` |
+| 17 | mié 25 nov 08:41 | Vargas Vargas Neithan | `feat(domain): implement shift, reservation and payroll domain services` |
+| 18 | mié 25 nov 11:06 | Jiménez Mata Johana | `feat(infra): add fake clock and in-memory repositories` |
+| 19 | mié 25 nov 12:28 | Jiménez Mata Johana | `feat(infra): add Becas CSV exporter, directory and notification adapters` |
+| 20 | mié 25 nov 14:52 | Zhou Feng Erik | `feat(frontend): add design tokens and accessible light/dark themes` |
+| 21 | mié 25 nov 16:08 | Zhou Feng Erik | `feat(frontend): add API types and HTTP client with error normalization` |
+| 22 | mié 25 nov 17:06 | Zhou Feng Erik | `feat(frontend): add bilingual ES/EN translations and language context` |
+| 23 | mié 25 nov 19:44 | Vargas Vargas Neithan | `docs: document domain class model and invariants (cap. 08)` |
+| 24 | mié 25 nov 21:03 | Vargas Vargas Neithan | `test(domain): add unit tests for value objects, entities and services` |
+| 25 | mié 25 nov 22:15 | Vargas Vargas Neithan | `feat(app): define application DTOs` |
+| 26 | mié 25 nov 22:51 | Jiménez Mata Johana | `docs: document design patterns applied across layers (cap. 10)` |
+| 27 | mié 25 nov 23:38 | Vargas Vargas Neithan | `feat(app): implement shift, reservation and month-close use cases` |
+| 28 | jue 26 nov 08:37 | Vargas Vargas Neithan | `test(cu04): add contract tests for assign shift postconditions and extensions` |
+| 29 | jue 26 nov 11:12 | Jiménez Mata Johana | `docs: design relational schema for PostgreSQL 14 (cap. 15)` |
+| 30 | jue 26 nov 13:09 | Jiménez Mata Johana | `feat(db): add versioned PostgreSQL 14 migrations with overlap and immutability rules` |
+| 31 | jue 26 nov 15:12 | Zhou Feng Erik | `feat(frontend): add time, business rule, error and notification helpers` |
+| 32 | jue 26 nov 15:58 | Zhou Feng Erik | `feat(frontend): add inline icon set and shared UI primitives` |
+| 33 | jue 26 nov 16:37 | Zhou Feng Erik | `feat(frontend): add native dialogs with irreversible-action confirmation` |
+| 34 | jue 26 nov 17:24 | Zhou Feng Erik | `feat(frontend): add accessible Topbar and live-region toasts` |
+| 35 | jue 26 nov 18:25 | Zhou Feng Erik | `feat(frontend): add interactive lab floorplan with station legend` |
+| 36 | jue 26 nov 19:02 | Jiménez Mata Johana | `feat(infra): implement SQLite WAL repositories for local development` |
+| 37 | jue 26 nov 22:11 | Vargas Vargas Neithan | `test(cu09): add contract tests for machine reservation postconditions and extensions` |
+| 38 | jue 26 nov 23:16 | Jiménez Mata Johana | `feat(infra): implement PostgreSQL repositories, migration runner and backend selection` |
+| 39 | vie 27 nov 09:41 | Zhou Feng Erik | `feat(frontend): implement role-based LoginView` |
+| 40 | vie 27 nov 10:47 | Zhou Feng Erik | `feat(frontend): implement 3-step machine reservation flow (CU-09)` |
+| 41 | vie 27 nov 12:04 | Vargas Vargas Neithan | `test(cu12): add contract tests for month close, surcharge and weekly cap` |
+| 42 | vie 27 nov 12:47 | Vargas Vargas Neithan | `test(app): add end-to-end use case orchestration test` |
+| 43 | vie 27 nov 13:11 | Vargas Vargas Neithan | `test(app): add tests for shifts that end without check-in` |
+| 44 | vie 27 nov 14:58 | Zhou Feng Erik | `docs: define HTTP API contract between backend and frontend` |
+| 45 | vie 27 nov 16:21 | Zhou Feng Erik | `feat(web): add Flask app factory, settings, logging and auth helpers` |
+| 46 | vie 27 nov 17:15 | Zhou Feng Erik | `feat(frontend): implement AssistantView for check-in, stations and hours` |
+| 47 | vie 27 nov 17:39 | Zhou Feng Erik | `feat(web): implement REST routes and health endpoints` |
+| 48 | vie 27 nov 18:20 | Zhou Feng Erik | `feat(frontend): add weekly schedule planner with live rule checklist (CU-04)` |
+| 49 | vie 27 nov 18:44 | Zhou Feng Erik | `feat(web): add seed data, dev server, WSGI entrypoint and web API tests` |
+| 50 | vie 27 nov 19:22 | Zhou Feng Erik | `feat(frontend): implement CoordinatorView for lab scheduling` |
+| 51 | vie 27 nov 20:53 | Vargas Vargas Neithan | `docs: document sequence and state diagrams (cap. 09)` |
+| 52 | vie 27 nov 22:48 | Vargas Vargas Neithan | `feat(fitness): add architectural fitness functions with AST checks` |
+| 53 | sáb 28 nov 09:52 | Vargas Vargas Neithan | `test(fitness): add negative tests that inject deliberate violations` |
+| 54 | sáb 28 nov 10:58 | Vargas Vargas Neithan | `chore: add build verification script for tests and fitness checks` |
+| 55 | sáb 28 nov 12:36 | Jiménez Mata Johana | `test: add platform and PostgreSQL integration tests` |
+| 56 | sáb 28 nov 13:48 | Zhou Feng Erik | `feat(frontend): implement SupportView with month close and Becas export (CU-12)` |
+| 57 | sáb 28 nov 14:12 | Jiménez Mata Johana | `build(docker): add multi-stage Dockerfile with gunicorn and healthcheck` |
+| 58 | sáb 28 nov 14:55 | Zhou Feng Erik | `feat(frontend): wire App shell, role routing and entrypoint` |
+| 59 | sáb 28 nov 16:02 | Zhou Feng Erik | `build(frontend): compile production bundle served by Flask` |
+| 60 | sáb 28 nov 17:28 | Jiménez Mata Johana | `build(compose): add Docker Compose stack with PostgreSQL 14 and Makefile` |
+| 61 | sáb 28 nov 18:41 | Zhou Feng Erik | `ci: add CI pipeline for backend, PostgreSQL, frontend and Docker` |
+| 62 | sáb 28 nov 19:55 | Zhou Feng Erik | `ci: add release workflow publishing images to GHCR and Dependabot` |
+| 63 | dom 29 nov 11:09 | Zhou Feng Erik | `docs: complete requirements-to-code-and-tests traceability matrix (cap. 11)` |
+| 64 | dom 29 nov 12:12 | Zhou Feng Erik | `docs: consolidate master design document index` |
+| 65 | dom 29 nov 13:55 | Jiménez Mata Johana | `chore(docker): add .dockerignore to keep the build context small` |
+| 66 | dom 29 nov 14:40 | Jiménez Mata Johana | `docs: add group evaluation and peer review (cap. 12)` |
+| 67 | dom 29 nov 16:53 | Jiménez Mata Johana | `docs: add individual work logs for all team members (cap. 13)` |
