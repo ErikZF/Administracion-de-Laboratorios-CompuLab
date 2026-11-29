@@ -222,6 +222,7 @@ def create_seeded_container(initial_time: datetime | None = None) -> AppContaine
                 AvailabilityBlock("LAB-C2", 3, time(8, 0), time(17, 0)),
                 AvailabilityBlock("LAB-C2", 5, time(8, 0), time(17, 0)),
                 AvailabilityBlock("LAB-C2", 6, time(8, 0), time(18, 0)),
+                AvailabilityBlock("LAB-C1", 2, time(11, 0), time(18, 0)),
                 AvailabilityBlock("LAB-C1", 6, time(13, 0), time(21, 0)),
             ),
             email="mcastro@tec.ac.cr",
@@ -570,12 +571,20 @@ def ensure_real_schedules(
         return
     service = ShiftAssignmentDomainService()
 
+    coverage_ids = {p.assistant_id for personas in COVERAGE_PERSONAS.values() for p in personas}
+    all_assistants = container.assistant_repo.list_all()
     pools: dict[str, tuple[Laboratory, list[Assistant]]] = {}
     for lab_id, personas in COVERAGE_PERSONAS.items():
         lab = container.lab_repo.get_by_id(lab_id)
         if lab is None:
             continue
-        pool: list[Assistant] = []
+        pool: list[Assistant] = [
+            a
+            for a in all_assistants
+            if a.assistant_id not in coverage_ids
+            and a.status == AssistantStatus.ACTIVE
+            and any(b.lab_id == lab_id for b in a.availability)
+        ]
         for persona in personas:
             assistant = container.assistant_repo.get_by_id(persona.assistant_id)
             if assistant is None:
@@ -621,7 +630,11 @@ def ensure_real_schedules(
                         continue
                     candidates = sorted(
                         (a for a in pool if a.status == AssistantStatus.ACTIVE),
-                        key=lambda a: (week_hours(a.assistant_id, iso_year, iso_week), a.assistant_id),
+                        key=lambda a: (
+                            1 if a.assistant_id in coverage_ids else 0,
+                            week_hours(a.assistant_id, iso_year, iso_week),
+                            a.assistant_id,
+                        ),
                     )
                     for assistant in candidates:
                         try:

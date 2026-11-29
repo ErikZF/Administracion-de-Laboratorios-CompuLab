@@ -55,6 +55,13 @@ interface ShiftContext {
   isCurrentShift: boolean;
 }
 
+function toMinutes(hhmm: string | null | undefined): number | null {
+  if (!hhmm) return null;
+  const parts = String(hhmm).slice(0, 5).split(":").map(Number);
+  if (parts.length !== 2 || parts.some(Number.isNaN)) return null;
+  return parts[0] * 60 + parts[1];
+}
+
 function resolveShiftContext(
   data: StateSnapshotResponse,
   assistantId: string
@@ -317,6 +324,32 @@ export function AssistantView({
 
   // Shift Panel data
   const { openRecord, targetShift, isCurrentShift } = shiftCtx;
+  const clockMinutes = toMinutes(data.clock_time);
+  const targetStartMin = toMinutes(targetShift?.start_time);
+  const targetEndMin = toMinutes(targetShift?.end_time);
+  const canCheckInNow = Boolean(
+    targetShift &&
+      targetShift.day_date === data.clock_date &&
+      clockMinutes !== null &&
+      targetStartMin !== null &&
+      targetEndMin !== null &&
+      clockMinutes >= targetStartMin - 15 &&
+      clockMinutes < targetEndMin
+  );
+  const upcomingShifts = (data.shifts || [])
+    .filter(
+      (s) =>
+        s.assistant_id === assistantId &&
+        s.status === "SCHEDULED" &&
+        (s.day_date > data.clock_date ||
+          (s.day_date === data.clock_date && s.end_time > data.clock_time))
+    )
+    .sort((a, b) =>
+      `${a.day_date}T${a.start_time}`.localeCompare(
+        `${b.day_date}T${b.start_time}`
+      )
+    )
+    .slice(0, 8);
   const closedForTarget =
     targetShift && !openRecord
       ? (data.attendance_records || []).find(
@@ -717,12 +750,23 @@ export function AssistantView({
                       type="button"
                       id="btn-attendance-cta"
                       className={
-                        assistant?.status === "ACTIVE"
+                        assistant?.status === "ACTIVE" && canCheckInNow
                           ? "btn-cta-primary"
                           : "btn-cta-secondary"
                       }
                       style={ctaButtonStyle}
-                      disabled={pendingAction || assistant?.status !== "ACTIVE"}
+                      disabled={
+                        pendingAction ||
+                        assistant?.status !== "ACTIVE" ||
+                        !canCheckInNow
+                      }
+                      title={
+                        !canCheckInNow
+                          ? lang === "es"
+                            ? "Disponible al iniciar el turno (15 min antes)"
+                            : "Available when shift starts (15 min prior)"
+                          : undefined
+                      }
                       onClick={() =>
                         void handleAttendance("checkin", targetShift.shift_id)
                       }
@@ -757,6 +801,80 @@ export function AssistantView({
                   )}
                 </div>
               </section>
+
+              {upcomingShifts.length > 0 && (
+                <section
+                  className="ops-section"
+                  aria-label={
+                    lang === "es"
+                      ? "Turnos programados"
+                      : "Scheduled shifts"
+                  }
+                >
+                  <div className="ops-section-head">
+                    <div className="ops-section-title-group">
+                      <h2 className="ops-section-title">
+                        {lang === "es"
+                          ? "Turnos programados"
+                          : "Scheduled shifts"}
+                      </h2>
+                      <p className="ops-section-desc">
+                        {lang === "es"
+                          ? "Próximos turnos asignados"
+                          : "Upcoming assigned shifts"}
+                      </p>
+                    </div>
+                    <span
+                      className="muted"
+                      style={{
+                        fontSize: "12.5px",
+                        fontWeight: 600,
+                        fontVariantNumeric: "tabular-nums",
+                      }}
+                    >
+                      {upcomingShifts.length}
+                    </span>
+                  </div>
+                  <div className="ops-table-wrap">
+                    <table className="ops-table">
+                      <thead>
+                        <tr>
+                          <th>{t("asst.table.date")}</th>
+                          <th>{t("asst.table.lab")}</th>
+                          <th>{t("asst.shiftSchedule")}</th>
+                          <th>{t("asst.table.hours")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {upcomingShifts.map((s) => {
+                          const sLab = labsById.get(s.lab_id);
+                          return (
+                            <tr key={s.shift_id}>
+                              <td style={{ fontVariantNumeric: "tabular-nums" }}>
+                                {getShortWeekdayFromIso(
+                                  s.day_date,
+                                  lang,
+                                  s.weekday_label
+                                )}{" "}
+                                {s.day_date}
+                              </td>
+                              <td>
+                                {getLabDisplayName(s.lab_id, lang, sLab?.name)}
+                              </td>
+                              <td style={{ fontVariantNumeric: "tabular-nums" }}>
+                                {s.start_time} – {s.end_time}
+                              </td>
+                              <td style={{ fontVariantNumeric: "tabular-nums" }}>
+                                {Number(s.duration_hours).toFixed(1)} h
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
 
               {/* Today's Reservations (Borderless on Canvas) */}
               <section
