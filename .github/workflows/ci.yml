@@ -52,19 +52,19 @@ jobs:
       postgres:
         image: postgres:14-alpine
         env:
-          POSTGRES_USER: sglab
-          POSTGRES_PASSWORD: sglab
-          POSTGRES_DB: sglab_test
+          POSTGRES_USER: compulab
+          POSTGRES_PASSWORD: compulab
+          POSTGRES_DB: compulab_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U sglab -d sglab_test"
+          --health-cmd "pg_isready -U compulab -d compulab_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
       PYTHONPATH: src
-      SGLAB_TEST_DATABASE_URL: postgresql://sglab:sglab@localhost:5432/sglab_test
+      COMPULAB_TEST_DATABASE_URL: postgresql://compulab:compulab@localhost:5432/compulab_test
     steps:
       - uses: actions/checkout@v7
 
@@ -79,10 +79,10 @@ jobs:
 
       - name: Migrations apply and are idempotent (CLI)
         run: |
-          python -m sglab.infrastructure.migrations upgrade --wait 30 --database-url "$SGLAB_TEST_DATABASE_URL"
-          python -m sglab.infrastructure.migrations upgrade --database-url "$SGLAB_TEST_DATABASE_URL" | tee migrate.txt
+          python -m compulab.infrastructure.migrations upgrade --wait 30 --database-url "$COMPULAB_TEST_DATABASE_URL"
+          python -m compulab.infrastructure.migrations upgrade --database-url "$COMPULAB_TEST_DATABASE_URL" | tee migrate.txt
           grep -q "up to date" migrate.txt
-          python -m sglab.infrastructure.migrations status --database-url "$SGLAB_TEST_DATABASE_URL"
+          python -m compulab.infrastructure.migrations status --database-url "$COMPULAB_TEST_DATABASE_URL"
 
       - name: Adapter, constraint and API parity tests
         run: |
@@ -133,7 +133,7 @@ jobs:
 
       - name: Read application version
         id: version
-        run: echo "version=$(PYTHONPATH=src python3 -c 'import sglab; print(sglab.__version__)')" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(PYTHONPATH=src python3 -c 'import compulab; print(compulab.__version__)')" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v4
 
@@ -143,7 +143,7 @@ jobs:
           context: .
           push: false
           load: true
-          tags: sglab:ci
+          tags: compulab:ci
           build-args: |
             VERSION=${{ steps.version.outputs.version }}
             VCS_REF=${{ github.sha }}
@@ -153,7 +153,7 @@ jobs:
       - name: Smoke test with docker compose (PostgreSQL 14 + app)
         env:
           POSTGRES_PASSWORD: ci-only-password
-          SGLAB_IMAGE: sglab:ci
+          COMPULAB_IMAGE: compulab:ci
         run: |
           docker compose up -d --no-build --wait --wait-timeout 120
           curl --fail --silent --show-error http://localhost:8000/api/health
@@ -161,19 +161,19 @@ jobs:
           grep -q '"backend":"postgresql"' ready.json
           curl --fail --silent --show-error --output /dev/null http://localhost:8000/
           curl --fail --silent --show-error --output /dev/null http://localhost:8000/api/state
-          docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' sglab:ci \
+          docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' compulab:ci \
             | grep -qx "${{ steps.version.outputs.version }}"
 
       - name: Container logs
         if: always()
         env:
           POSTGRES_PASSWORD: ci-only-password
-          SGLAB_IMAGE: sglab:ci
+          COMPULAB_IMAGE: compulab:ci
         run: docker compose logs --no-color app db || true
 
       - name: Tear down
         if: always()
         env:
           POSTGRES_PASSWORD: ci-only-password
-          SGLAB_IMAGE: sglab:ci
+          COMPULAB_IMAGE: compulab:ci
         run: docker compose down -v

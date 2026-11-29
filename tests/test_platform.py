@@ -10,15 +10,15 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from sglab import __version__
-from sglab.infrastructure.migrations import MigrationError, discover_migrations
-from sglab.infrastructure.persistence import is_postgres_url, redact_url
+from compulab import __version__
+from compulab.infrastructure.migrations import MigrationError, discover_migrations
+from compulab.infrastructure.persistence import is_postgres_url, redact_url
 
 HAS_FLASK = importlib.util.find_spec("flask") is not None
 
 if HAS_FLASK:
-    from sglab.web.app import create_app
-    from sglab.web.config import ConfigError, Settings
+    from compulab.web.app import create_app
+    from compulab.web.config import ConfigError, Settings
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -32,18 +32,18 @@ class VersionTests(unittest.TestCase):
 
 class PersistenceHelpersTests(unittest.TestCase):
     def test_postgres_url_detection(self) -> None:
-        self.assertTrue(is_postgres_url("postgresql://u:p@db:5432/sglab"))
-        self.assertTrue(is_postgres_url("postgres://u@db/sglab"))
+        self.assertTrue(is_postgres_url("postgresql://u:p@db:5432/compulab"))
+        self.assertTrue(is_postgres_url("postgres://u@db/compulab"))
         self.assertFalse(is_postgres_url(None))
         self.assertFalse(is_postgres_url(""))
-        self.assertFalse(is_postgres_url("sqlite:///data/sglab.db"))
+        self.assertFalse(is_postgres_url("sqlite:///data/compulab.db"))
 
     def test_redact_url_hides_password(self) -> None:
         self.assertEqual(
-            redact_url("postgresql://sglab:s3cr3t@db:5432/sglab"),
-            "postgresql://sglab:***@db:5432/sglab",
+            redact_url("postgresql://compulab:s3cr3t@db:5432/compulab"),
+            "postgresql://compulab:***@db:5432/compulab",
         )
-        self.assertEqual(redact_url("postgresql://sglab@db/sglab"), "postgresql://sglab@db/sglab")
+        self.assertEqual(redact_url("postgresql://compulab@db/compulab"), "postgresql://compulab@db/compulab")
 
 
 class MigrationFilesTests(unittest.TestCase):
@@ -84,13 +84,13 @@ class SettingsTests(unittest.TestCase):
     def test_production_postgres_configuration(self) -> None:
         settings = Settings.from_env(
             {
-                "SGLAB_ENV": "production",
-                "SGLAB_DATABASE_URL": "postgresql://sglab:pw@db:5432/sglab",
-                "SGLAB_SEED": "false",
-                "SGLAB_CLOCK": "demo",
-                "SGLAB_CORS_ORIGINS": "https://sglab.tec.ac.cr/, https://otro.tec.ac.cr",
-                "SGLAB_DB_STATEMENT_TIMEOUT_MS": "2000",
-                "SGLAB_LOG_LEVEL": "warning",
+                "COMPULAB_ENV": "production",
+                "COMPULAB_DATABASE_URL": "postgresql://compulab:pw@db:5432/compulab",
+                "COMPULAB_SEED": "false",
+                "COMPULAB_CLOCK": "demo",
+                "COMPULAB_CORS_ORIGINS": "https://compulab.tec.ac.cr/, https://otro.tec.ac.cr",
+                "COMPULAB_DB_STATEMENT_TIMEOUT_MS": "2000",
+                "COMPULAB_LOG_LEVEL": "warning",
             }
         )
         self.assertTrue(settings.is_production)
@@ -99,18 +99,18 @@ class SettingsTests(unittest.TestCase):
         self.assertFalse(settings.use_real_clock)
         self.assertEqual(settings.log_format, "json")
         self.assertEqual(settings.log_level, "WARNING")
-        self.assertEqual(settings.cors_origins, ("https://sglab.tec.ac.cr", "https://otro.tec.ac.cr"))
+        self.assertEqual(settings.cors_origins, ("https://compulab.tec.ac.cr", "https://otro.tec.ac.cr"))
         self.assertEqual(settings.store_options()["statement_timeout_ms"], 2000)
         self.assertNotIn("pw", str(settings.describe()))
 
     def test_invalid_values_fail_fast(self) -> None:
         for env in (
-            {"SGLAB_ENV": "staging"},
-            {"SGLAB_SEED": "maybe"},
-            {"SGLAB_CLOCK": "fast"},
-            {"SGLAB_DB_CONNECT_TIMEOUT": "abc"},
-            {"SGLAB_DB_CONNECT_TIMEOUT": "0"},
-            {"SGLAB_LOG_FORMAT": "xml"},
+            {"COMPULAB_ENV": "staging"},
+            {"COMPULAB_SEED": "maybe"},
+            {"COMPULAB_CLOCK": "fast"},
+            {"COMPULAB_DB_CONNECT_TIMEOUT": "abc"},
+            {"COMPULAB_DB_CONNECT_TIMEOUT": "0"},
+            {"COMPULAB_LOG_FORMAT": "xml"},
         ):
             with self.subTest(env=env), self.assertRaises(ConfigError):
                 Settings.from_env(env)
@@ -120,7 +120,7 @@ class SettingsTests(unittest.TestCase):
 class HealthAndHeadersTests(unittest.TestCase):
     def setUp(self) -> None:
         self.app = create_app(db_path=":memory:")
-        self.addCleanup(self.app.config["SGLAB_RUNTIME"].store.close)
+        self.addCleanup(self.app.config["COMPULAB_RUNTIME"].store.close)
         self.client = self.app.test_client()
 
     def test_liveness(self) -> None:
@@ -139,7 +139,7 @@ class HealthAndHeadersTests(unittest.TestCase):
         self.assertEqual(ok.get_json()["status"], "ready")
         self.assertEqual(ok.get_json()["checks"]["database"]["backend"], "sqlite")
 
-        db = self.app.config["SGLAB_RUNTIME"].container.db
+        db = self.app.config["COMPULAB_RUNTIME"].container.db
 
         def broken_ping() -> None:
             raise RuntimeError("database down")
@@ -195,7 +195,7 @@ class ProductionModeTests(unittest.TestCase):
                 sqlite_path=":memory:",
                 use_real_clock=False,
                 demo_endpoints=False,
-                cors_origins=("https://sglab.tec.ac.cr",),
+                cors_origins=("https://compulab.tec.ac.cr",),
             )
             app = create_app(frontend_dir=dist, settings=settings)
             client = app.test_client()
@@ -216,9 +216,9 @@ class ProductionModeTests(unittest.TestCase):
                 self.assertIn("style-src 'self';", csp)
                 self.assertIn("font-src 'self';", csp)
 
-            allowed = client.get("/api/health", headers={"Origin": "https://sglab.tec.ac.cr"})
+            allowed = client.get("/api/health", headers={"Origin": "https://compulab.tec.ac.cr"})
             self.assertEqual(
-                allowed.headers.get("Access-Control-Allow-Origin"), "https://sglab.tec.ac.cr"
+                allowed.headers.get("Access-Control-Allow-Origin"), "https://compulab.tec.ac.cr"
             )
             vite = client.get("/api/health", headers={"Origin": "http://localhost:5173"})
             self.assertIsNone(vite.headers.get("Access-Control-Allow-Origin"))

@@ -4,7 +4,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 import unittest
 
-from sglab.domain.entities import (
+from compulab.domain.entities import (
     Assistant,
     AttendanceRecord,
     Coordinator,
@@ -13,7 +13,7 @@ from sglab.domain.entities import (
     Reservation,
     Shift,
 )
-from sglab.domain.exceptions import (
+from compulab.domain.exceptions import (
     AuthorizationError,
     AvailabilityRejectedError,
     InactiveAssistantError,
@@ -25,12 +25,12 @@ from sglab.domain.exceptions import (
     ReservationLimitError,
     WeeklyCapExceededError,
 )
-from sglab.domain.services import (
+from compulab.domain.services import (
     MachineReservationDomainService,
     PayrollConsolidationDomainService,
     ShiftAssignmentDomainService,
 )
-from sglab.domain.value_objects import (
+from compulab.domain.value_objects import (
     AssistantCategory,
     AssistantStatus,
     AvailabilityBlock,

@@ -76,11 +76,11 @@ jobs:
       - name: Read application version
         id: version
         run: |
-          version="$(PYTHONPATH=src python3 -c 'import sglab; print(sglab.__version__)')"
+          version="$(PYTHONPATH=src python3 -c 'import compulab; print(compulab.__version__)')"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SOURCE_SHA::7}" >> "$GITHUB_OUTPUT"
           if [[ "${GITHUB_REF}" == refs/tags/v* && "${GITHUB_REF_NAME}" != "v${version}" ]]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} does not match sglab.__version__ (${version})"
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match compulab.__version__ (${version})"
             exit 1
           fi
 
@@ -105,7 +105,7 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
           labels: |
-            org.opencontainers.image.title=SGLab
+            org.opencontainers.image.title=CompuLab
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
             org.opencontainers.image.revision=${{ env.SOURCE_SHA }}
 
@@ -156,7 +156,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "${GITHUB_REF_NAME}" \
-            --title "SGLab ${GITHUB_REF_NAME}" \
+            --title "CompuLab ${GITHUB_REF_NAME}" \
             --generate-notes \
             --notes "Imagen: \`${REGISTRY}/${IMAGE_NAME,,}:${{ needs.image.outputs.version }}\` (digest \`${{ needs.image.outputs.digest }}\`). Ver docs/DOCUMENTO_DISENO.md."
 
@@ -181,7 +181,7 @@ jobs:
             echo "En el servidor de contenedores (con el repositorio o al menos docker-compose.yml y .env):"
             echo '```sh'
             echo "docker pull ${image}"
-            echo "SGLAB_IMAGE=${image} docker compose up -d --no-build   # aplica migraciones al iniciar"
+            echo "COMPULAB_IMAGE=${image} docker compose up -d --no-build   # aplica migraciones al iniciar"
             echo "curl -fsS http://localhost:8000/api/health/ready"
             echo '```'
             echo ""

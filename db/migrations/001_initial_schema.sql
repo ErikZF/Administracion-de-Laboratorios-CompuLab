@@ -1,7 +1,7 @@
 -- ============================================================================
--- SGLab 001 - Esquema relacional base (PostgreSQL 14)
+-- CompuLab 001 - Esquema relacional base (PostgreSQL 14)
 --
--- Refleja exactamente lo que lee y escribe sglab.infrastructure.postgres_repos.
+-- Refleja exactamente lo que lee y escribe compulab.infrastructure.postgres_repos.
 -- Los identificadores de negocio (LAB-C1, A-01, SH-101, ...) son las claves
 -- primarias y usan COLLATE "C" para que el orden sea byte a byte, igual que el
 -- adaptador SQLite. Las fechas/horas del dominio son "naive" (hora local de

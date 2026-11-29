@@ -1,4 +1,4 @@
-"""Integration tests for the SGLab Flask web API and SPA static serving."""
+"""Integration tests for the CompuLab Flask web API and SPA static serving."""
 
 from __future__ import annotations
 
@@ -11,14 +11,14 @@ import unittest
 HAS_FLASK = importlib.util.find_spec("flask") is not None
 
 if HAS_FLASK:
-    from sglab.web.app import create_app
+    from compulab.web.app import create_app
 
 
 @unittest.skipUnless(HAS_FLASK, "Flask not installed")
 class WebApiTests(unittest.TestCase):
     def setUp(self) -> None:
         self.app = create_app(db_path=":memory:")
-        self.addCleanup(self.app.config["SGLAB_RUNTIME"].store.close)
+        self.addCleanup(self.app.config["COMPULAB_RUNTIME"].store.close)
         self.client = self.app.test_client()
 
     def test_get_state_returns_seeded_snapshot_with_no_store_header(self) -> None:
@@ -573,7 +573,7 @@ class WebApiTests(unittest.TestCase):
             assets = dist / "assets"
             assets.mkdir()
             (dist / "index.html").write_text("<html><body>SPA_INDEX</body></html>", encoding="utf-8")
-            (assets / "main.js").write_text("console.log('sglab');", encoding="utf-8")
+            (assets / "main.js").write_text("console.log('compulab');", encoding="utf-8")
 
             spa_app = create_app(frontend_dir=dist, db_path=":memory:")
             spa_client = spa_app.test_client()
@@ -584,7 +584,7 @@ class WebApiTests(unittest.TestCase):
 
             with spa_client.get("/assets/main.js") as asset:
                 self.assertEqual(asset.status_code, 200)
-                self.assertIn("console.log('sglab')", asset.get_data(as_text=True))
+                self.assertIn("console.log('compulab')", asset.get_data(as_text=True))
 
             with spa_client.get("/coordinator/shifts") as fallback:
                 self.assertEqual(fallback.status_code, 200)
@@ -598,7 +598,7 @@ class WebApiTests(unittest.TestCase):
         # Student by ID
         res_student = self.client.post(
             "/api/auth/login",
-            json={"identifier": "202401001", "password": "sglab123"},
+            json={"identifier": "202401001", "password": "compulab123"},
         )
         self.assertEqual(res_student.status_code, 200)
         self.assertEqual(res_student.get_json()["role"], "student")
@@ -607,7 +607,7 @@ class WebApiTests(unittest.TestCase):
         # Student by email (case-insensitive)
         res_email = self.client.post(
             "/api/auth/login",
-            json={"identifier": "ECALDERON@estudiantec.cr", "password": "sglab123"},
+            json={"identifier": "ECALDERON@estudiantec.cr", "password": "compulab123"},
         )
         self.assertEqual(res_email.status_code, 200)
         self.assertEqual(res_email.get_json()["persona_id"], "202401001")
@@ -629,7 +629,7 @@ class WebApiTests(unittest.TestCase):
         ):
             ok = self.client.post(
                 "/api/auth/login",
-                json={"identifier": ident, "password": "sglab123"},
+                json={"identifier": ident, "password": "compulab123"},
             )
             self.assertEqual(ok.status_code, 200, f"Failed login for {ident}")
             self.assertEqual(ok.get_json()["role"], expected_role)
@@ -659,7 +659,7 @@ class WebApiTests(unittest.TestCase):
             db_file = Path(tmp) / "persist_test.db"
 
             app1 = create_app(db_path=db_file)
-            with closing(app1.config["SGLAB_RUNTIME"].store):
+            with closing(app1.config["COMPULAB_RUNTIME"].store):
                 client1 = app1.test_client()
 
                 # Mutate clock and machine status in app1
@@ -673,7 +673,7 @@ class WebApiTests(unittest.TestCase):
 
             # Recreate app from the same SQLite file
             app2 = create_app(db_path=db_file)
-            with closing(app2.config["SGLAB_RUNTIME"].store):
+            with closing(app2.config["COMPULAB_RUNTIME"].store):
                 client2 = app2.test_client()
                 state = client2.get("/api/state").get_json()
                 self.assertEqual(state["clock"], "2026-11-01T09:15:00")
@@ -684,9 +684,9 @@ class WebApiTests(unittest.TestCase):
         import sqlite3
         from datetime import date, time
 
-        from sglab.domain.entities import Shift
-        from sglab.domain.value_objects import TimeSlot
-        from sglab.infrastructure.persistence import open_sqlite_store
+        from compulab.domain.entities import Shift
+        from compulab.domain.value_objects import TimeSlot
+        from compulab.infrastructure.persistence import open_sqlite_store
 
         with tempfile.TemporaryDirectory() as tmp:
             db_file = Path(tmp) / "old_schema.db"
@@ -727,7 +727,7 @@ class WebApiTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db_file = Path(tmp) / "export_test.db"
             app1 = create_app(db_path=db_file)
-            with closing(app1.config["SGLAB_RUNTIME"].store):
+            with closing(app1.config["COMPULAB_RUNTIME"].store):
                 closed = app1.test_client().post(
                     "/api/payroll/close",
                     json={"year": 2026, "month": 10, "coordinator_id": "C-SUP"},
@@ -736,9 +736,9 @@ class WebApiTests(unittest.TestCase):
                 original_csv = closed.get_json()["export_artifact"]["content"]
 
             app2 = create_app(db_path=db_file)
-            with closing(app2.config["SGLAB_RUNTIME"].store):
+            with closing(app2.config["COMPULAB_RUNTIME"].store):
                 client2 = app2.test_client()
-                self.assertEqual(app2.config["SGLAB_RUNTIME"].container.exported_artifacts, {})
+                self.assertEqual(app2.config["COMPULAB_RUNTIME"].container.exported_artifacts, {})
                 csv_resp = client2.get("/api/payroll/export?year=2026&month=10")
                 self.assertEqual(csv_resp.status_code, 200)
                 self.assertEqual(
@@ -863,8 +863,8 @@ class RealClockCoverageTests(unittest.TestCase):
         from datetime import date, timedelta
         from decimal import Decimal
 
-        from sglab.domain.value_objects import ShiftStatus
-        from sglab.web.seed import (
+        from compulab.domain.value_objects import ShiftStatus
+        from compulab.web.seed import (
             COVERAGE_BLOCKS,
             COVERAGE_PERSONAS,
             _free_intervals,
@@ -935,8 +935,8 @@ class RealClockCoverageTests(unittest.TestCase):
     def test_coverage_schedule_skips_blocks_that_already_ended(self) -> None:
         from datetime import date, datetime, time
 
-        from sglab.domain.value_objects import ShiftStatus
-        from sglab.web.seed import create_sqlite_container, ensure_real_schedules
+        from compulab.domain.value_objects import ShiftStatus
+        from compulab.web.seed import create_sqlite_container, ensure_real_schedules
 
         c = create_sqlite_container(":memory:")
         self.addCleanup(c.db.close)
@@ -962,9 +962,9 @@ class RealClockCoverageTests(unittest.TestCase):
     def test_real_clock_seed_settles_past_demo_data_silently(self) -> None:
         from datetime import datetime
 
-        from sglab.domain.value_objects import ReservationStatus, ShiftStatus
-        from sglab.infrastructure.persistence import open_sqlite_store
-        from sglab.web.seed import _seed_store
+        from compulab.domain.value_objects import ReservationStatus, ShiftStatus
+        from compulab.infrastructure.persistence import open_sqlite_store
+        from compulab.web.seed import _seed_store
 
         store = open_sqlite_store(":memory:")
         self.addCleanup(store.close)

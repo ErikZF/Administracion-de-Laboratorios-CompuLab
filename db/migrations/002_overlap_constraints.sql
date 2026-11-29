@@ -1,5 +1,5 @@
 -- ============================================================================
--- SGLab 002 - Restricciones de exclusión temporal (btree_gist)
+-- CompuLab 002 - Restricciones de exclusión temporal (btree_gist)
 --
 -- Segunda línea de defensa de ADR-003: el dominio ya rechaza los traslapes,
 -- pero si dos procesos/réplicas validan a la vez (TOCTOU) el motor rechaza la

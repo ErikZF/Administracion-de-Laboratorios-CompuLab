@@ -4,7 +4,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 import unittest
 
-from sglab.application.dtos import (
+from compulab.application.dtos import (
     AssignShiftCommand,
     ChangeMachineStatusCommand,
     CheckInCommand,
@@ -12,7 +12,7 @@ from sglab.application.dtos import (
     CloseMonthCommand,
     ReserveMachineCommand,
 )
-from sglab.application.use_cases import (
+from compulab.application.use_cases import (
     AssignShiftUseCase,
     ChangeMachineStatusUseCase,
     CloseMonthUseCase,
@@ -20,7 +20,7 @@ from sglab.application.use_cases import (
     ReleaseNoShowReservationsUseCase,
     ReserveMachineUseCase,
 )
-from sglab.domain.entities import (
+from compulab.domain.entities import (
     Assistant,
     AttendanceRecord,
     Coordinator,
@@ -29,7 +29,7 @@ from sglab.domain.entities import (
     Reservation,
     Shift,
 )
-from sglab.domain.exceptions import (
+from compulab.domain.exceptions import (
     AttendanceAlreadyOpenError,
     AttendanceTooShortError,
     AuthorizationError,
@@ -37,8 +37,8 @@ from sglab.domain.exceptions import (
     NotFoundError,
     StateConflictError,
 )
-from sglab.domain.ports import StudentProfile
-from sglab.domain.value_objects import (
+from compulab.domain.ports import StudentProfile
+from compulab.domain.value_objects import (
     AssistantCategory,
     AvailabilityBlock,
     CoordinatorRole,
@@ -49,10 +49,10 @@ from sglab.domain.value_objects import (
     TariffPolicy,
     TimeSlot,
 )
-from sglab.infrastructure.directory import FakeIdentityDirectory
-from sglab.infrastructure.exporters import CsvBecasFileExporter
-from sglab.infrastructure.fake_clock import FakeClock
-from sglab.infrastructure.in_memory_repos import (
+from compulab.infrastructure.directory import FakeIdentityDirectory
+from compulab.infrastructure.exporters import CsvBecasFileExporter
+from compulab.infrastructure.fake_clock import FakeClock
+from compulab.infrastructure.in_memory_repos import (
     InMemoryAssistantRepository,
     InMemoryAttendanceRepository,
     InMemoryCoordinatorRepository,
@@ -63,7 +63,7 @@ from sglab.infrastructure.in_memory_repos import (
     InMemoryShiftRepository,
     InMemoryTariffPolicyRepository,
 )
-from sglab.infrastructure.notifications import SpyNotificationAdapter
+from compulab.infrastructure.notifications import SpyNotificationAdapter
 
 
 class UseCasesTests(unittest.TestCase):

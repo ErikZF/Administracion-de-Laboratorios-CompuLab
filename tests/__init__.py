@@ -1,1 +1,1 @@
-"""Unit tests for SGLab."""
+"""Unit tests for CompuLab."""

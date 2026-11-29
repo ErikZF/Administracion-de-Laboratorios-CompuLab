@@ -9,14 +9,14 @@ from pathlib import Path
 def main() -> int:
     repo_root = Path(__file__).resolve().parent.parent
     src_dir = repo_root / "src"
-    sglab_root = src_dir / "sglab"
+    compulab_root = src_dir / "compulab"
 
     sys.path.insert(0, str(src_dir))
-    from sglab.fitness.checks import FitnessViolationError, run_all_fitness_checks
+    from compulab.fitness.checks import FitnessViolationError, run_all_fitness_checks
 
     print("Running architectural fitness checks...")
     try:
-        run_all_fitness_checks(sglab_root)
+        run_all_fitness_checks(compulab_root)
     except FitnessViolationError as exc:
         print(str(exc), file=sys.stderr)
         return 1

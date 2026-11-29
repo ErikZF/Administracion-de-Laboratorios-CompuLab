@@ -9,8 +9,8 @@ from datetime import date, datetime, time
 from decimal import Decimal
 import unittest
 
-from sglab.application.use_cases import MarkUncoveredShiftsUseCase
-from sglab.domain.entities import (
+from compulab.application.use_cases import MarkUncoveredShiftsUseCase
+from compulab.domain.entities import (
     Assistant,
     AttendanceRecord,
     Coordinator,
@@ -19,8 +19,8 @@ from sglab.domain.entities import (
     Reservation,
     Shift,
 )
-from sglab.domain.exceptions import InvariantViolationError
-from sglab.domain.value_objects import (
+from compulab.domain.exceptions import InvariantViolationError
+from compulab.domain.value_objects import (
     AssistantCategory,
     CoordinatorRole,
     Money,
@@ -29,8 +29,8 @@ from sglab.domain.value_objects import (
     TariffPolicy,
     TimeSlot,
 )
-from sglab.infrastructure.fake_clock import FakeClock
-from sglab.infrastructure.in_memory_repos import (
+from compulab.infrastructure.fake_clock import FakeClock
+from compulab.infrastructure.in_memory_repos import (
     InMemoryAssistantRepository,
     InMemoryAttendanceRepository,
     InMemoryCoordinatorRepository,
@@ -39,7 +39,7 @@ from sglab.infrastructure.in_memory_repos import (
     InMemoryReservationRepository,
     InMemoryShiftRepository,
 )
-from sglab.infrastructure.notifications import SpyNotificationAdapter
+from compulab.infrastructure.notifications import SpyNotificationAdapter
 
 DAY = date(2026, 11, 2)  # Monday
 

@@ -1,6 +1,6 @@
-"""Gunicorn configuration for SGLab (read from the environment, 12-factor).
+"""Gunicorn configuration for CompuLab (read from the environment, 12-factor).
 
-    gunicorn --config gunicorn.conf.py sglab.web.wsgi:app
+    gunicorn --config gunicorn.conf.py compulab.web.wsgi:app
 
 Workers: each worker keeps one database connection and serializes its own
 requests, so throughput scales with processes. With PostgreSQL every worker
@@ -19,7 +19,7 @@ def _int(name: str, default: int) -> int:
     return int(raw) if raw else default
 
 
-_uses_postgres = os.environ.get("SGLAB_DATABASE_URL", "").strip().lower().startswith(
+_uses_postgres = os.environ.get("COMPULAB_DATABASE_URL", "").strip().lower().startswith(
     ("postgresql://", "postgres://")
 )
 
@@ -44,7 +44,7 @@ worker_tmp_dir = "/dev/shm" if os.path.isdir("/dev/shm") else None
 # Logs to stdout/stderr for the container runtime.
 accesslog = "-"
 errorlog = "-"
-loglevel = os.environ.get("SGLAB_LOG_LEVEL", "info").lower()
+loglevel = os.environ.get("COMPULAB_LOG_LEVEL", "info").lower()
 access_log_format = (
     '%(h)s "%(r)s" %(s)s %(B)s %(M)sms req_id=%({x-request-id}o)s ua="%(a)s"'
 )

@@ -4,10 +4,10 @@ from datetime import date, datetime, time
 from decimal import Decimal
 import unittest
 
-from sglab.application.dtos import AssignShiftCommand
-from sglab.application.use_cases import AssignShiftUseCase
-from sglab.domain.entities import Assistant, Coordinator, Laboratory
-from sglab.domain.exceptions import (
+from compulab.application.dtos import AssignShiftCommand
+from compulab.application.use_cases import AssignShiftUseCase
+from compulab.domain.entities import Assistant, Coordinator, Laboratory
+from compulab.domain.exceptions import (
     AuthorizationError,
     AvailabilityRejectedError,
     InactiveAssistantError,
@@ -15,7 +15,7 @@ from sglab.domain.exceptions import (
     OverlapError,
     WeeklyCapExceededError,
 )
-from sglab.domain.value_objects import (
+from compulab.domain.value_objects import (
     AssistantCategory,
     AssistantStatus,
     AvailabilityBlock,
@@ -23,14 +23,14 @@ from sglab.domain.value_objects import (
     ShiftStatus,
     TimeSlot,
 )
-from sglab.infrastructure.fake_clock import FakeClock
-from sglab.infrastructure.in_memory_repos import (
+from compulab.infrastructure.fake_clock import FakeClock
+from compulab.infrastructure.in_memory_repos import (
     InMemoryAssistantRepository,
     InMemoryCoordinatorRepository,
     InMemoryLaboratoryRepository,
     InMemoryShiftRepository,
 )
-from sglab.infrastructure.notifications import SpyNotificationAdapter
+from compulab.infrastructure.notifications import SpyNotificationAdapter
 
 
 class AssignShiftUseCaseTests(unittest.TestCase):

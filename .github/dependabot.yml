@@ -1,4 +1,4 @@
-# Weekly dependency update PRs (all ecosystems used by SGLab).
+# Weekly dependency update PRs (all ecosystems used by CompuLab).
 version: 2
 updates:
   - package-ecosystem: pip

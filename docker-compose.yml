@@ -1,4 +1,4 @@
-# SGLab - production-like stack: PostgreSQL 14 + application (gunicorn).
+# CompuLab - production-like stack: PostgreSQL 14 + application (gunicorn).
 #
 #   cp .env.example .env      # then set POSTGRES_PASSWORD
 #   docker compose up -d --build
@@ -7,15 +7,15 @@
 # Development variant (demo clock, DB port on localhost):
 #   docker compose -f docker-compose.yml -f compose.dev.yml up --build
 
-name: sglab
+name: compulab
 
 services:
   db:
     image: postgres:14-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-sglab}
-      POSTGRES_USER: ${POSTGRES_USER:-sglab}
+      POSTGRES_DB: ${POSTGRES_DB:-compulab}
+      POSTGRES_USER: ${POSTGRES_USER:-compulab}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
       TZ: America/Costa_Rica
       PGTZ: America/Costa_Rica
@@ -44,8 +44,8 @@ services:
     build:
       context: .
       args:
-        VERSION: ${SGLAB_VERSION:-1.0.0}
-    image: ${SGLAB_IMAGE:-sglab:local}
+        VERSION: ${COMPULAB_VERSION:-1.0.0}
+    image: ${COMPULAB_IMAGE:-compulab:local}
     restart: unless-stopped
     depends_on:
       db:
@@ -54,13 +54,13 @@ services:
       - path: .env
         required: false
     environment:
-      SGLAB_ENV: ${SGLAB_ENV:-production}
+      COMPULAB_ENV: ${COMPULAB_ENV:-production}
       # Password travels in PGPASSWORD (libpq), so it never needs URL-encoding.
-      SGLAB_DATABASE_URL: postgresql://${POSTGRES_USER:-sglab}@db:5432/${POSTGRES_DB:-sglab}
+      COMPULAB_DATABASE_URL: postgresql://${POSTGRES_USER:-compulab}@db:5432/${POSTGRES_DB:-compulab}
       PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
       PORT: "8000"
     ports:
-      - "${SGLAB_HTTP_PORT:-8000}:8000"
+      - "${COMPULAB_HTTP_PORT:-8000}:8000"
     read_only: true
     tmpfs:
       - /tmp

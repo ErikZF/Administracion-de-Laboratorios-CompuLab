@@ -6,11 +6,11 @@ from decimal import Decimal
 import io
 import unittest
 
-from sglab.application.dtos import CloseMonthCommand
-from sglab.application.use_cases import CloseMonthUseCase
-from sglab.domain.entities import Assistant, AttendanceRecord, Coordinator, Shift
-from sglab.domain.exceptions import AuthorizationError, MonthClosureError
-from sglab.domain.value_objects import (
+from compulab.application.dtos import CloseMonthCommand
+from compulab.application.use_cases import CloseMonthUseCase
+from compulab.domain.entities import Assistant, AttendanceRecord, Coordinator, Shift
+from compulab.domain.exceptions import AuthorizationError, MonthClosureError
+from compulab.domain.value_objects import (
     AssistantCategory,
     CoordinatorRole,
     Money,
@@ -18,9 +18,9 @@ from sglab.domain.value_objects import (
     TariffPolicy,
     TimeSlot,
 )
-from sglab.infrastructure.exporters import CsvBecasFileExporter
-from sglab.infrastructure.fake_clock import FakeClock
-from sglab.infrastructure.in_memory_repos import (
+from compulab.infrastructure.exporters import CsvBecasFileExporter
+from compulab.infrastructure.fake_clock import FakeClock
+from compulab.infrastructure.in_memory_repos import (
     InMemoryAssistantRepository,
     InMemoryAttendanceRepository,
     InMemoryCoordinatorRepository,
@@ -28,7 +28,7 @@ from sglab.infrastructure.in_memory_repos import (
     InMemoryShiftRepository,
     InMemoryTariffPolicyRepository,
 )
-from sglab.infrastructure.notifications import SpyNotificationAdapter
+from compulab.infrastructure.notifications import SpyNotificationAdapter
 
 
 class CloseMonthUseCaseTests(unittest.TestCase):

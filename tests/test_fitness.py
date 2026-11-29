@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from sglab.fitness.checks import (
+from compulab.fitness.checks import (
     FitnessViolationError,
     check_domain_encapsulation,
     check_domain_purity,
@@ -17,21 +17,21 @@ class FitnessChecksTests(unittest.TestCase):
     """Dedicated verification and violation-injection tests for each fitness function."""
 
     def test_real_codebase_passes_all_fitness_checks(self) -> None:
-        sglab_root = Path(__file__).resolve().parent.parent / "src" / "sglab"
-        run_all_fitness_checks(sglab_root)
+        compulab_root = Path(__file__).resolve().parent.parent / "src" / "compulab"
+        run_all_fitness_checks(compulab_root)
 
     def test_ff01_detects_layer_dependency_violation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "sglab"
+            root = Path(tmp) / "compulab"
             (root / "domain").mkdir(parents=True)
             (root / "application").mkdir(parents=True)
 
             (root / "domain" / "bad_domain.py").write_text(
-                "from sglab.infrastructure import fake_clock\n",
+                "from compulab.infrastructure import fake_clock\n",
                 encoding="utf-8",
             )
             (root / "application" / "bad_app.py").write_text(
-                "from sglab.web import server\n",
+                "from compulab.web import server\n",
                 encoding="utf-8",
             )
 
@@ -45,7 +45,7 @@ class FitnessChecksTests(unittest.TestCase):
 
     def test_ff02_detects_domain_purity_violation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "sglab"
+            root = Path(tmp) / "compulab"
             (root / "domain").mkdir(parents=True)
 
             (root / "domain" / "impure.py").write_text(
@@ -69,7 +69,7 @@ class FitnessChecksTests(unittest.TestCase):
 
     def test_ff03_detects_public_attribute_encapsulation_violation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "sglab"
+            root = Path(tmp) / "compulab"
             (root / "domain").mkdir(parents=True)
 
             (root / "domain" / "entities.py").write_text(

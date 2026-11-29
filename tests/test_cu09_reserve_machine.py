@@ -4,35 +4,35 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 import unittest
 
-from sglab.application.dtos import ReserveMachineCommand
-from sglab.application.use_cases import (
+from compulab.application.dtos import ReserveMachineCommand
+from compulab.application.use_cases import (
     ReleaseNoShowReservationsUseCase,
     ReserveMachineUseCase,
 )
-from sglab.domain.entities import Laboratory, Machine, Shift
-from sglab.domain.exceptions import (
+from compulab.domain.entities import Laboratory, Machine, Shift
+from compulab.domain.exceptions import (
     InvariantViolationError,
     LabClosedError,
     MachineUnavailableError,
     OverlapError,
     ReservationLimitError,
 )
-from sglab.domain.ports import StudentProfile
-from sglab.domain.value_objects import (
+from compulab.domain.ports import StudentProfile
+from compulab.domain.value_objects import (
     MachineStatus,
     ReservationStatus,
     ShiftStatus,
     TimeSlot,
 )
-from sglab.infrastructure.directory import FakeIdentityDirectory
-from sglab.infrastructure.fake_clock import FakeClock
-from sglab.infrastructure.in_memory_repos import (
+from compulab.infrastructure.directory import FakeIdentityDirectory
+from compulab.infrastructure.fake_clock import FakeClock
+from compulab.infrastructure.in_memory_repos import (
     InMemoryLaboratoryRepository,
     InMemoryMachineRepository,
     InMemoryReservationRepository,
     InMemoryShiftRepository,
 )
-from sglab.infrastructure.notifications import SpyNotificationAdapter
+from compulab.infrastructure.notifications import SpyNotificationAdapter
 
 
 class ReserveMachineUseCaseTests(unittest.TestCase):

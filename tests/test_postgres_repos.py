@@ -1,12 +1,12 @@
 """Integration tests for the PostgreSQL adapter and migrations.
 
-Skipped unless ``SGLAB_TEST_DATABASE_URL`` points to a PostgreSQL 14+ database
+Skipped unless ``COMPULAB_TEST_DATABASE_URL`` points to a PostgreSQL 14+ database
 the tests may write to, e.g.::
 
-    SGLAB_TEST_DATABASE_URL=postgresql://sglab:sglab@127.0.0.1:5432/sglab_test \\
+    COMPULAB_TEST_DATABASE_URL=postgresql://compulab:compulab@127.0.0.1:5432/compulab_test \\
         PYTHONPATH=src python -m unittest tests.test_postgres_repos -v
 
-Each test class works in its own throw-away schema (``sglab_test_<random>``),
+Each test class works in its own throw-away schema (``compulab_test_<random>``),
 dropped at the end, so the database itself is left untouched.
 """
 
@@ -23,7 +23,7 @@ import unittest
 from urllib.parse import quote
 import uuid
 
-from sglab.domain.entities import (
+from compulab.domain.entities import (
     Assistant,
     AttendanceRecord,
     Coordinator,
@@ -34,14 +34,14 @@ from sglab.domain.entities import (
     Reservation,
     Shift,
 )
-from sglab.domain.exceptions import (
+from compulab.domain.exceptions import (
     InvariantViolationError,
     MonthClosureError,
     OverlapError,
     ReservationLimitError,
 )
-from sglab.domain.ports import StudentProfile
-from sglab.domain.value_objects import (
+from compulab.domain.ports import StudentProfile
+from compulab.domain.value_objects import (
     AssistantCategory,
     AssistantStatus,
     AvailabilityBlock,
@@ -54,13 +54,13 @@ from sglab.domain.value_objects import (
     TimeSlot,
 )
 
-TEST_DATABASE_URL = os.environ.get("SGLAB_TEST_DATABASE_URL", "").strip()
+TEST_DATABASE_URL = os.environ.get("COMPULAB_TEST_DATABASE_URL", "").strip()
 HAS_PSYCOPG = importlib.util.find_spec("psycopg") is not None
 HAS_FLASK = importlib.util.find_spec("flask") is not None
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MIGRATIONS_DIR = REPO_ROOT / "db" / "migrations"
 
-SKIP_REASON = "Set SGLAB_TEST_DATABASE_URL (and install psycopg) to run PostgreSQL integration tests"
+SKIP_REASON = "Set COMPULAB_TEST_DATABASE_URL (and install psycopg) to run PostgreSQL integration tests"
 
 
 def _url_with_search_path(base_url: str, schema: str) -> str:
@@ -79,9 +79,9 @@ class PostgresTestCase(unittest.TestCase):
     def setUpClass(cls) -> None:
         import psycopg
 
-        from sglab.infrastructure.migrations import apply_migrations
+        from compulab.infrastructure.migrations import apply_migrations
 
-        cls.schema = f"sglab_test_{uuid.uuid4().hex[:10]}"
+        cls.schema = f"compulab_test_{uuid.uuid4().hex[:10]}"
         with psycopg.connect(TEST_DATABASE_URL, autocommit=True) as admin:
             admin.execute(f'CREATE SCHEMA "{cls.schema}"')
         cls.url = _url_with_search_path(TEST_DATABASE_URL, cls.schema)
@@ -95,7 +95,7 @@ class PostgresTestCase(unittest.TestCase):
             admin.execute(f'DROP SCHEMA IF EXISTS "{cls.schema}" CASCADE')
 
     def setUp(self) -> None:
-        from sglab.infrastructure.persistence import open_postgres_store
+        from compulab.infrastructure.persistence import open_postgres_store
 
         self.store = open_postgres_store(self.url, auto_migrate=False)
         self.db = self.store.db
@@ -139,7 +139,7 @@ class PostgresTestCase(unittest.TestCase):
 
 class MigrationRunnerTests(PostgresTestCase):
     def test_migrations_applied_once_and_recorded(self) -> None:
-        from sglab.infrastructure.migrations import (
+        from compulab.infrastructure.migrations import (
             apply_migrations,
             discover_migrations,
             migration_status,
@@ -153,7 +153,7 @@ class MigrationRunnerTests(PostgresTestCase):
         self.assertEqual(self.db.schema_version(), expected[-1])
 
     def test_edited_migration_is_detected(self) -> None:
-        from sglab.infrastructure.migrations import MigrationError, apply_migrations
+        from compulab.infrastructure.migrations import MigrationError, apply_migrations
 
         with tempfile.TemporaryDirectory() as tmp:
             for path in MIGRATIONS_DIR.glob("*.sql"):
@@ -443,8 +443,8 @@ class IntegrityConstraintTests(PostgresTestCase):
 
 class OperationalTests(PostgresTestCase):
     def test_clock_is_shared_between_processes(self) -> None:
-        from sglab.infrastructure.persistence import open_postgres_store
-        from sglab.infrastructure.postgres_repos import PostgresClock
+        from compulab.infrastructure.persistence import open_postgres_store
+        from compulab.infrastructure.postgres_repos import PostgresClock
 
         start = datetime(2026, 11, 1, 8, 30)
         clock_a = PostgresClock(self.db, start)
@@ -476,12 +476,12 @@ class WebOnPostgresTests(PostgresTestCase):
     """The whole API on PostgreSQL behaves exactly like on SQLite."""
 
     def _apps(self):  # type: ignore[no-untyped-def]
-        from sglab.web.app import create_app
-        from sglab.web.config import Settings
+        from compulab.web.app import create_app
+        from compulab.web.config import Settings
 
         pg_app = create_app(settings=Settings(database_url=self.url, auto_migrate=False))
         sqlite_app = create_app(db_path=":memory:")
-        self.addCleanup(pg_app.config["SGLAB_RUNTIME"].store.close)
+        self.addCleanup(pg_app.config["COMPULAB_RUNTIME"].store.close)
         return pg_app.test_client(), sqlite_app.test_client()
 
     def _same(self, pg, lite, method: str, path: str, body: dict | None = None) -> dict:  # type: ignore[no-untyped-def]
@@ -561,7 +561,7 @@ class WebOnPostgresTests(PostgresTestCase):
         self.assertEqual(
             next(s for s in after_noon["shifts"] if s["shift_id"] == "SH-101")["status"], "UNCOVERED"
         )
-        self._same(pg, lite, "post", "/api/auth/login", {"identifier": "C-SUP", "password": "sglab123"})
+        self._same(pg, lite, "post", "/api/auth/login", {"identifier": "C-SUP", "password": "compulab123"})
         self._same(pg, lite, "post", "/api/reset", {})
         self._same(pg, lite, "get", "/api/state")
 
@@ -574,14 +574,14 @@ class WebOnPostgresTests(PostgresTestCase):
         self.assertEqual(database["schema_version"], self.applied[-1])
 
     def test_workers_share_state_through_the_database(self) -> None:
-        from sglab.web.app import create_app
-        from sglab.web.config import Settings
+        from compulab.web.app import create_app
+        from compulab.web.config import Settings
 
         settings = Settings(database_url=self.url, auto_migrate=False)
         worker_a = create_app(settings=settings)
         worker_b = create_app(settings=settings)  # finds the data seeded by worker A
-        self.addCleanup(worker_a.config["SGLAB_RUNTIME"].store.close)
-        self.addCleanup(worker_b.config["SGLAB_RUNTIME"].store.close)
+        self.addCleanup(worker_a.config["COMPULAB_RUNTIME"].store.close)
+        self.addCleanup(worker_b.config["COMPULAB_RUNTIME"].store.close)
         a, b = worker_a.test_client(), worker_b.test_client()
 
         self.assertEqual(

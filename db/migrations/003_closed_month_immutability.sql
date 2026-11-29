@@ -1,5 +1,5 @@
 -- ============================================================================
--- SGLab 003 - Inmutabilidad de meses cerrados (RN 5.3 / CU-12)
+-- CompuLab 003 - Inmutabilidad de meses cerrados (RN 5.3 / CU-12)
 --
 -- "Un mes cerrado no se vuelve a calcular ni se corrige." Una vez que existe
 -- la fila de monthly_closures para (año, mes):
@@ -11,10 +11,10 @@
 --
 -- Nota operativa: el reinicio de la demo (POST /api/reset) usa TRUNCATE, que no
 -- dispara triggers a nivel de fila. Es una operación administrativa que se
--- puede desactivar en producción con SGLAB_DEMO_ENDPOINTS=false.
+-- puede desactivar en producción con COMPULAB_DEMO_ENDPOINTS=false.
 -- ============================================================================
 
-CREATE OR REPLACE FUNCTION sglab_month_is_closed(target_day DATE)
+CREATE OR REPLACE FUNCTION compulab_month_is_closed(target_day DATE)
 RETURNS BOOLEAN
 LANGUAGE sql
 STABLE
@@ -27,7 +27,7 @@ AS $$
     );
 $$;
 
-CREATE OR REPLACE FUNCTION sglab_forbid_closure_mutation()
+CREATE OR REPLACE FUNCTION compulab_forbid_closure_mutation()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
@@ -37,7 +37,7 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION sglab_forbid_closed_month_writes()
+CREATE OR REPLACE FUNCTION compulab_forbid_closed_month_writes()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
@@ -53,8 +53,8 @@ BEGIN
         IF TG_OP <> 'DELETE' THEN new_day := NEW.check_in::DATE; END IF;
     END IF;
 
-    IF (old_day IS NOT NULL AND sglab_month_is_closed(old_day))
-       OR (new_day IS NOT NULL AND sglab_month_is_closed(new_day)) THEN
+    IF (old_day IS NOT NULL AND compulab_month_is_closed(old_day))
+       OR (new_day IS NOT NULL AND compulab_month_is_closed(new_day)) THEN
         RAISE EXCEPTION 'No se puede modificar % de un mes ya cerrado (%)',
             TG_TABLE_NAME, to_char(COALESCE(new_day, old_day), 'YYYY-MM')
             USING ERRCODE = 'SG001';
@@ -69,16 +69,16 @@ $$;
 
 CREATE TRIGGER trg_monthly_closures_immutable
     BEFORE UPDATE OR DELETE ON monthly_closures
-    FOR EACH ROW EXECUTE FUNCTION sglab_forbid_closure_mutation();
+    FOR EACH ROW EXECUTE FUNCTION compulab_forbid_closure_mutation();
 
 CREATE TRIGGER trg_payroll_lines_immutable
     BEFORE UPDATE OR DELETE ON payroll_lines
-    FOR EACH ROW EXECUTE FUNCTION sglab_forbid_closure_mutation();
+    FOR EACH ROW EXECUTE FUNCTION compulab_forbid_closure_mutation();
 
 CREATE TRIGGER trg_shifts_closed_month
     BEFORE INSERT OR UPDATE OR DELETE ON shifts
-    FOR EACH ROW EXECUTE FUNCTION sglab_forbid_closed_month_writes();
+    FOR EACH ROW EXECUTE FUNCTION compulab_forbid_closed_month_writes();
 
 CREATE TRIGGER trg_attendance_closed_month
     BEFORE INSERT OR UPDATE OR DELETE ON attendance_records
-    FOR EACH ROW EXECUTE FUNCTION sglab_forbid_closed_month_writes();
+    FOR EACH ROW EXECUTE FUNCTION compulab_forbid_closed_month_writes();
