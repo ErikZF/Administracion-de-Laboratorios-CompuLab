@@ -609,7 +609,7 @@ export function CoordinatorView({
   }, [data.clock_date, weekOffset]);
 
   const weekDays = useMemo(
-    () => Array.from({ length: 7 }, (_, i) => addDaysUtc(displayedMonday, i)),
+    () => Array.from({ length: 5 }, (_, i) => addDaysUtc(displayedMonday, i)),
     [displayedMonday]
   );
 
@@ -701,7 +701,7 @@ export function CoordinatorView({
   const monthsShort = MONTHS_SHORT[lang];
 
   const firstDayDate = parseUtcDate(weekDays[0]);
-  const lastDayDate = parseUtcDate(weekDays[6]);
+  const lastDayDate = parseUtcDate(weekDays[4]);
   const weekRangeLabel =
     firstDayDate && lastDayDate
       ? `${firstDayDate.getUTCDate()} ${monthsShort[firstDayDate.getUTCMonth()]} – ${lastDayDate.getUTCDate()} ${monthsShort[lastDayDate.getUTCMonth()]}`
@@ -778,7 +778,7 @@ export function CoordinatorView({
 
   return (
     <div className="fluent-shell">
-      <div className="ops-workspace">
+      <div className="ops-workspace coord-workspace">
         <header className="ops-header">
           <h1 className="apple-heading" style={{ margin: 0 }}>
             <span className="apple-heading-strong">{t("coord.title")}</span>
@@ -893,11 +893,11 @@ export function CoordinatorView({
                       key={dayIso}
                       className={`cal-day-head${isToday ? " is-today" : ""}`}
                     >
-                      <span className="cal-day-name">
-                        {shortWeekdays[idx] || ""}
-                      </span>
                       <span className="cal-day-num">
                         {dt ? dt.getUTCDate() : dayIso.slice(8)}
+                      </span>
+                      <span className="cal-day-name">
+                        {fullWeekdays[idx] || shortWeekdays[idx] || ""}
                       </span>
                     </div>
                   );
@@ -1262,24 +1262,25 @@ export function CoordinatorView({
                 )}
               </div>
 
-              <div className="ops-field-row-3">
-                <div className="ops-field">
-                  <label className="field-label" htmlFor="coord-form-date">
-                    {t("coord.shiftDate")}
-                  </label>
-                  <input
-                    type="date"
-                    id="coord-form-date"
-                    className="ops-input"
-                    value={dayDate}
-                    onChange={(e) => {
-                      setDayDate(e.target.value);
-                      setInteracted(true);
-                      setServerError("");
-                    }}
-                    required
-                  />
-                </div>
+              <div className="ops-field">
+                <label className="field-label" htmlFor="coord-form-date">
+                  {t("coord.shiftDate")}
+                </label>
+                <input
+                  type="date"
+                  id="coord-form-date"
+                  className="ops-input"
+                  value={dayDate}
+                  onChange={(e) => {
+                    setDayDate(e.target.value);
+                    setInteracted(true);
+                    setServerError("");
+                  }}
+                  required
+                />
+              </div>
+
+              <div className="ops-field-row">
                 <div className="ops-field">
                   <label className="field-label" htmlFor="coord-form-start">
                     {t("coord.start")}
