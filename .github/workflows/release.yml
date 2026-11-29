@@ -1,0 +1,189 @@
+name: Release
+
+# Builds and publishes the container image to GitHub Container Registry.
+# The statement forbids external cloud providers: the image is deployed on the
+# TEC Linux container infrastructure (pull from GHCR or a mirror of it), not here.
+#
+# Publication is gated on CI so an image that fails tests is never pushed:
+# * main: runs when the CI workflow completes for a push to main and only if it
+#   succeeded; the exact commit CI tested (workflow_run.head_sha) is built.
+# * v*.*.* tags: CI does not run on tags, so the job first checks that CI already
+#   succeeded on the tagged commit (tag a commit of main after its CI is green).
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      deploy_tag:
+        description: "Image tag to document for deployment on the TEC infrastructure (e.g. 1.0.0)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  image:
+    name: Build and push image
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      actions: read
+    env:
+      # Commit to publish: the one CI tested (main) or the tagged one.
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+
+      - name: Require a successful CI run for the tagged commit
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow ci.yml --commit "${SOURCE_SHA}" \
+            --status success --limit 1 --json databaseId --jq 'length')"
+          if [[ "${runs}" != "1" ]]; then
+            echo "::error::CI has not succeeded on ${SOURCE_SHA}; push the commit to main and wait for CI before tagging"
+            exit 1
+          fi
+
+      - name: Read application version
+        id: version
+        run: |
+          version="$(PYTHONPATH=src python3 -c 'import sglab; print(sglab.__version__)')"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SOURCE_SHA::7}" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_REF}" == refs/tags/v* && "${GITHUB_REF_NAME}" != "v${version}" ]]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match sglab.__version__ (${version})"
+            exit 1
+          fi
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image metadata (tags and OCI labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # sha-<short> is set explicitly: on workflow_run the action's own context sha
+          # is the branch tip, not necessarily the commit CI tested.
+          tags: |
+            type=raw,value=sha-${{ steps.version.outputs.short_sha }}
+            type=raw,value=latest,enable=${{ github.event_name == 'workflow_run' }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.title=SGLab
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ env.SOURCE_SHA }}
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
+            VCS_REF=${{ env.SOURCE_SHA }}
+            BUILD_DATE=${{ github.event.workflow_run.head_commit.timestamp || github.event.head_commit.timestamp }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: mode=max
+          sbom: true
+
+      - name: Summary
+        run: |
+          {
+            echo "### Image published"
+            echo ""
+            echo "Version: \`${{ steps.version.outputs.version }}\` (commit \`${SOURCE_SHA}\`)"
+            echo "Digest: \`${{ steps.build.outputs.digest }}\`"
+            echo ""
+            echo "Tags:"
+            echo '```'
+            echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  github-release:
+    name: GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create release with generated notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "SGLab ${GITHUB_REF_NAME}" \
+            --generate-notes \
+            --notes "Imagen: \`${REGISTRY}/${IMAGE_NAME,,}:${{ needs.image.outputs.version }}\` (digest \`${{ needs.image.outputs.digest }}\`). Ver docs/DOCUMENTO_DISENO.md."
+
+  deploy-instructions:
+    # Manual placeholder: the TEC infrastructure is on-premises and is not reachable
+    # from GitHub-hosted runners, and no credentials are stored in this repository.
+    # This job only documents the exact rollout commands for the operators.
+    name: Deployment runbook (TEC infrastructure)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: tec-production
+    steps:
+      - name: Write runbook to the job summary
+        env:
+          DEPLOY_TAG: ${{ inputs.deploy_tag || 'latest' }}
+        run: |
+          image="${REGISTRY}/${IMAGE_NAME,,}:${DEPLOY_TAG}"
+          {
+            echo "### Despliegue manual en la infraestructura del TEC"
+            echo ""
+            echo "En el servidor de contenedores (con el repositorio o al menos docker-compose.yml y .env):"
+            echo '```sh'
+            echo "docker pull ${image}"
+            echo "SGLAB_IMAGE=${image} docker compose up -d --no-build   # aplica migraciones al iniciar"
+            echo "curl -fsS http://localhost:8000/api/health/ready"
+            echo '```'
+            echo ""
+            echo "Reversión: repetir con la etiqueta anterior (las migraciones solo agregan; no hay downgrade automático)."
+          } >> "$GITHUB_STEP_SUMMARY"
