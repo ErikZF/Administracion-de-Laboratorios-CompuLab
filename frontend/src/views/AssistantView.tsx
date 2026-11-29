@@ -1,669 +1,1137 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { apiClient } from "../api/client";
-import { Icon } from "../components/Icon";
-import { FloorplanLegend, LabFloorplan, StationTile, type StationState } from "../components/LabFloorplan";
-import { Dialog } from "../components/Modals";
-import type { ShowToast } from "../components/ToastRegion";
-import {
-  Badge,
-  Callout,
-  EmptyState,
-  KeyValue,
-  Meter,
-  PageHeader,
-  Section,
-  Status,
-  TabPanel,
-  Tabs,
-} from "../components/ui";
+import { LabFloorplan, type MonitorEdge } from "../components/LabFloorplan";
+import type { ToastOptions } from "../components/ToastRegion";
 import { useLanguage } from "../i18n/LanguageContext";
-import type { MachineDTO, ReservationDTO, ShiftDTO, StateSnapshotResponse } from "../types/api";
-import { describeError } from "../utils/errors";
-import {
-  cleanName,
-  formatDateLong,
-  formatDateShort,
-  formatDuration,
-  formatHours,
-  formatMonth,
-  formatTimeRange,
-  stationNumber,
-} from "../utils/format";
-import { NO_SHOW_GRACE_MINUTES, assistantWeekHours, getNow, labName } from "../utils/rules";
-import { compareDateTime, diffMinutes, fromMinutes, toMinutes } from "../utils/time";
-import { RES_STATUS } from "./StudentView";
+import type {
+  AssistantDTO,
+  AttendanceAction,
+  AttendanceRecordDTO,
+  MachineDTO,
+  ShiftDTO,
+  StateSnapshotResponse,
+} from "../types/api";
+import { getShortWeekdayFromIso } from "../utils/format";
 
-interface ViewProps {
-  data: StateSnapshotResponse;
-  personaId: string;
-  onRefresh: () => Promise<void>;
-  onToast: ShowToast;
+type AssistantTab = "ops" | "stations" | "history";
+
+function formatIsoTimestamp(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  return String(iso).replace("T", " ").slice(0, 16);
 }
 
-const STATUS_KEY = {
-  ACTIVE: "asst.status.ACTIVE",
-  RESIGNED: "asst.status.RESIGNED",
-  DISMISSED: "asst.status.DISMISSED",
-} as const;
+function formatIsoTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const str = String(iso);
+  const tIdx = str.indexOf("T");
+  return tIdx >= 0 ? str.slice(tIdx + 1, tIdx + 6) : str.slice(0, 5);
+}
 
-/** How early an assistant may clock in before the scheduled start. */
-const EARLY_CHECKIN_MINUTES = 15;
+function formatIsoDate(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  return String(iso).slice(0, 10);
+}
 
-export function AssistantView({ data, personaId, onRefresh, onToast }: ViewProps) {
-  const { t, lang } = useLanguage();
-  const now = getNow(data);
-  const me = data.assistants.find((a) => a.assistant_id === personaId);
-  const [tab, setTab] = useState<"shift" | "machines" | "hours">("shift");
-  const [busy, setBusy] = useState<string | null>(null);
-  const [stationOpen, setStationOpen] = useState<MachineDTO | null>(null);
+function formatMachineCode(code: string | null | undefined): string {
+  if (!code) return "";
+  const match = String(code).match(/^[A-Z0-9]+-PC(\d+)$/i);
+  if (match) return `PC-${match[1]}`;
+  return String(code);
+}
 
-  const myShifts = useMemo(
+function compareShiftsAsc(a: ShiftDTO, b: ShiftDTO): number {
+  if (a.day_date !== b.day_date) return a.day_date.localeCompare(b.day_date);
+  if (a.start_time !== b.start_time) return a.start_time.localeCompare(b.start_time);
+  return a.shift_id.localeCompare(b.shift_id);
+}
+
+interface ShiftContext {
+  openRecord: AttendanceRecordDTO | null;
+  targetShift: ShiftDTO | null;
+  isCurrentShift: boolean;
+}
+
+function resolveShiftContext(
+  data: StateSnapshotResponse,
+  assistantId: string
+): ShiftContext {
+  const shifts = (data.shifts || [])
+    .filter((s) => s.assistant_id === assistantId)
+    .sort(compareShiftsAsc);
+
+  const openRecord =
+    (data.attendance_records || []).find(
+      (r) => r.assistant_id === assistantId && !r.is_closed
+    ) || null;
+
+  if (openRecord) {
+    const matchedShift =
+      shifts.find((s) => s.shift_id === openRecord.shift_id) || null;
+    return {
+      openRecord,
+      targetShift: matchedShift,
+      isCurrentShift: true,
+    };
+  }
+
+  const scheduled = shifts.filter((s) => s.status === "SCHEDULED");
+  const currentShift =
+    scheduled.find(
+      (s) =>
+        s.day_date === data.clock_date &&
+        s.start_time <= data.clock_time &&
+        data.clock_time < s.end_time
+    ) || null;
+
+  if (currentShift) {
+    return {
+      openRecord: null,
+      targetShift: currentShift,
+      isCurrentShift: true,
+    };
+  }
+
+  const nextShift =
+    scheduled.find(
+      (s) =>
+        s.day_date > data.clock_date ||
+        (s.day_date === data.clock_date && s.end_time > data.clock_time)
+    ) || null;
+
+  return {
+    openRecord: null,
+    targetShift: nextShift,
+    isCurrentShift: false,
+  };
+}
+
+function resolveAssistantLabId(
+  data: StateSnapshotResponse,
+  assistant: AssistantDTO | null,
+  shiftCtx: ShiftContext,
+  fallbackLabId: string | null
+): string {
+  if (shiftCtx.openRecord) return shiftCtx.openRecord.lab_id;
+  if (shiftCtx.targetShift) return shiftCtx.targetShift.lab_id;
+  if (assistant?.availability?.length) return assistant.availability[0].lab_id;
+  return fallbackLabId || data.labs?.[0]?.lab_id || "";
+}
+
+interface AssistantViewProps {
+  data: StateSnapshotResponse;
+  selectedPersonaId: string;
+  selectedLabId: string | null;
+  onRefresh: () => Promise<void>;
+  onToast: (message: string, options?: ToastOptions) => void;
+}
+
+export function AssistantView({
+  data,
+  selectedPersonaId,
+  selectedLabId,
+  onRefresh,
+  onToast,
+}: AssistantViewProps) {
+  const { lang, t } = useLanguage();
+  const [activeTab, setActiveTab] = useState<AssistantTab>("ops");
+  const [pendingAction, setPendingAction] = useState(false);
+
+  const assistants = data.assistants || [];
+  const labsById = useMemo(
+    () => new Map((data.labs || []).map((l) => [l.lab_id, l])),
+    [data.labs]
+  );
+
+  const assistantId = useMemo(() => {
+    if (assistants.some((a) => a.assistant_id === selectedPersonaId)) {
+      return selectedPersonaId;
+    }
+    return (
+      assistants.find((a) => a.status === "ACTIVE")?.assistant_id ||
+      assistants[0]?.assistant_id ||
+      ""
+    );
+  }, [assistants, selectedPersonaId]);
+
+  const assistant =
+    assistants.find((a) => a.assistant_id === assistantId) || null;
+  const shiftCtx = useMemo(
     () =>
-      data.shifts
-        .filter((s) => s.assistant_id === personaId)
-        .sort((a, b) => compareDateTime(a.day_date, toMinutes(a.start_time), b.day_date, toMinutes(b.start_time))),
-    [data.shifts, personaId]
+      assistant
+        ? resolveShiftContext(data, assistant.assistant_id)
+        : { openRecord: null, targetShift: null, isCurrentShift: false },
+    [data, assistant]
   );
-  const openRecord = data.attendance_records.find((r) => r.assistant_id === personaId && !r.is_closed);
-  const openRecordShift = openRecord ? data.shifts.find((s) => s.shift_id === openRecord.shift_id) : undefined;
-  const currentShift = myShifts.find(
-    (s) =>
-      s.status === "SCHEDULED" &&
-      s.day_date === now.date &&
-      toMinutes(s.start_time) - EARLY_CHECKIN_MINUTES <= now.minutes &&
-      now.minutes < toMinutes(s.end_time)
-  );
-  const upcoming = myShifts.filter(
-    (s) => s.status === "SCHEDULED" && compareDateTime(s.day_date, toMinutes(s.start_time), now.date, now.minutes) > 0
-  );
-  const focusShift: ShiftDTO | undefined = openRecordShift ?? currentShift ?? upcoming[0];
-  const onDuty = Boolean(openRecord || currentShift);
-  const dutyLabId = openRecord?.lab_id ?? currentShift?.lab_id;
-  const dutyLab = data.labs.find((l) => l.lab_id === dutyLabId);
-  const weekHours = me ? assistantWeekHours(data, me.assistant_id, now.week) : 0;
 
-  const markAttendance = async (action: "checkin" | "checkout") => {
-    if (!me) return;
-    setBusy(action);
+  const assistantLabId = resolveAssistantLabId(
+    data,
+    assistant,
+    shiftCtx,
+    selectedLabId
+  );
+
+  const [machineLabId, setMachineLabId] = useState<string>(assistantLabId);
+
+  useEffect(() => {
+    setMachineLabId(assistantLabId);
+  }, [assistantId, assistantLabId]);
+
+  const prevSelectedLabIdRef = useRef<string | null>(selectedLabId);
+  useEffect(() => {
+    if (selectedLabId === prevSelectedLabIdRef.current) return;
+    prevSelectedLabIdRef.current = selectedLabId;
+    if (selectedLabId && labsById.has(selectedLabId)) {
+      setMachineLabId(selectedLabId);
+    }
+  }, [selectedLabId, labsById]);
+
+  const handleAttendance = async (action: AttendanceAction, shiftId: string) => {
+    if (pendingAction) return;
+    setPendingAction(true);
     try {
       const res = await apiClient.markAttendance({
-        assistant_id: me.assistant_id,
+        assistant_id: assistantId,
+        shift_id: shiftId,
         action,
-        shift_id: action === "checkin" ? currentShift?.shift_id : openRecord?.shift_id,
       });
       await onRefresh();
       if (action === "checkin") {
-        onToast(t("asst.toast.in", { time: res.attendance.check_in.slice(11, 16) }), { kind: "success" });
+        onToast(
+          t("asst.toast.checkedIn", {
+            time: formatIsoTime(res.attendance?.check_in),
+          }),
+          { kind: "success" }
+        );
       } else {
-        onToast(t("asst.toast.out", { hours: formatHours(res.attendance.worked_hours, lang) }), { kind: "success" });
+        const hrs = Number(res.attendance?.worked_hours || 0).toFixed(2);
+        onToast(t("asst.toast.checkedOut", { hrs }), { kind: "success" });
       }
     } catch (err) {
-      const e = describeError(err, t, "attendance");
-      onToast(e.title, { kind: "error", detail: e.hint });
+      onToast(
+        err instanceof Error ? err.message : t("asst.toast.attendanceError"),
+        { kind: "error" }
+      );
     } finally {
-      setBusy(null);
+      setPendingAction(false);
     }
   };
 
-  const todaysReservations = dutyLabId
-    ? data.reservations
-        .filter((r) => r.lab_id === dutyLabId && r.day_date === now.date)
-        .sort((a, b) => a.start_time.localeCompare(b.start_time))
-    : [];
-  const noShows = todaysReservations.filter((r) => r.is_no_show_now);
-
-  const confirmArrival = async (r: ReservationDTO) => {
-    setBusy(`arrive-${r.reservation_id}`);
+  const handleCheckinRes = async (reservationId: string) => {
+    if (pendingAction) return;
+    setPendingAction(true);
     try {
-      await apiClient.checkinReservation({ reservation_id: r.reservation_id });
+      await apiClient.checkinReservation({ reservation_id: reservationId });
       await onRefresh();
-      onToast(t("asst.toast.arrived"), { kind: "success" });
+      onToast(t("asst.toast.arrivalConfirmed"), { kind: "success" });
     } catch (err) {
-      const e = describeError(err, t, "reservation");
-      onToast(e.title, { kind: "error", detail: e.hint });
+      onToast(
+        err instanceof Error ? err.message : t("asst.toast.arrivalError"),
+        { kind: "error" }
+      );
     } finally {
-      setBusy(null);
+      setPendingAction(false);
     }
   };
 
-  const releaseNoShows = async () => {
-    setBusy("release");
+  const handleCompleteRes = async (reservationId: string) => {
+    if (pendingAction) return;
+    setPendingAction(true);
+    try {
+      await apiClient.completeReservation({ reservation_id: reservationId });
+      await onRefresh();
+      onToast(t("student.toast.completed"), { kind: "success" });
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : t("student.toast.completeError"),
+        { kind: "error" }
+      );
+    } finally {
+      setPendingAction(false);
+    }
+  };
+
+  const handleReleaseNoShows = async () => {
+    if (pendingAction) return;
+    setPendingAction(true);
     try {
       const res = await apiClient.releaseNoShows();
       await onRefresh();
+      const count = Number(res.released_count || 0);
       onToast(
-        res.released_count === 0 ? t("asst.toast.releasedNone") : t("asst.toast.released", { n: res.released_count }),
-        { kind: res.released_count ? "success" : "info", detail: res.released_count ? t("asst.toast.releasedDetail") : undefined }
+        count === 1
+          ? t("asst.toast.releasedOne")
+          : t("asst.toast.releasedMany", { count }),
+        { kind: "success" }
       );
     } catch (err) {
-      const e = describeError(err, t);
-      onToast(e.title, { kind: "error", detail: e.hint });
+      onToast(
+        err instanceof Error ? err.message : t("asst.toast.releaseError"),
+        { kind: "error" }
+      );
     } finally {
-      setBusy(null);
+      setPendingAction(false);
     }
   };
 
-  const toggleMachine = async (m: MachineDTO, undo = false) => {
-    if (!me) return;
-    setBusy(`machine-${m.machine_id}`);
+  const handleToggleMachine = async (machineId: string) => {
+    if (pendingAction || !assistantId) return;
+    setPendingAction(true);
     try {
-      const res = await apiClient.toggleMachineStatus({ machine_id: m.machine_id, actor_id: me.assistant_id });
+      const res = await apiClient.toggleMachineStatus({
+        machine_id: machineId,
+        actor_id: assistantId,
+      });
       await onRefresh();
-      setStationOpen(null);
-      if (undo) {
-        onToast(t("asst.toast.reverted", { n: stationNumber(m.code) }), { kind: "info" });
-        return;
-      }
-      const cancelled = res.cancelled_reservation_ids?.length ?? 0;
-      const nowOos = res.machine.status === "OUT_OF_SERVICE";
-      onToast(nowOos ? t("asst.toast.oos", { n: stationNumber(m.code) }) : t("asst.toast.repaired", { n: stationNumber(m.code) }), {
-        kind: nowOos ? "warning" : "success",
-        detail: cancelled ? t("asst.toast.cancelledRes", { n: cancelled }) : undefined,
-        // Undo is only offered when nothing else was affected (cancelled bookings can't be restored).
-        onUndo: cancelled ? undefined : () => toggleMachine(res.machine, true),
+      const machine = res.machine;
+      const code = machine?.code || machineId;
+      const isOut = machine?.status === "OUT_OF_SERVICE";
+      const message = isOut
+        ? t("asst.toast.markedOos", { code })
+        : t("asst.toast.returnedService", { code });
+
+      onToast(message, {
+        kind: isOut ? "warning" : "success",
+        undoLabel: t("common.undo"),
+        onUndo: async () => {
+          await apiClient.toggleMachineStatus({
+            machine_id: machineId,
+            actor_id: assistantId,
+          });
+          await onRefresh();
+          onToast(t("asst.toast.reverted", { code }), { kind: "info" });
+        },
       });
     } catch (err) {
-      const e = describeError(err, t, "machine");
-      onToast(e.title, { kind: "error", detail: e.hint });
+      onToast(
+        err instanceof Error ? err.message : t("asst.toast.machineError"),
+        { kind: "error" }
+      );
     } finally {
-      setBusy(null);
+      setPendingAction(false);
     }
   };
 
-  if (!me) {
-    return <EmptyState icon="user" title={t("asst.notFound")} />;
-  }
+  // Shift Panel data
+  const { openRecord, targetShift, isCurrentShift } = shiftCtx;
+  const closedForTarget =
+    targetShift && !openRecord
+      ? (data.attendance_records || []).find(
+          (r) => r.shift_id === targetShift.shift_id && r.is_closed
+        )
+      : null;
 
-  const statusTone = me.status === "ACTIVE" ? "success" : "danger";
-  const monthPrefix = now.date.slice(0, 7);
-  const monthRecords = data.attendance_records
-    .filter((r) => r.assistant_id === me.assistant_id)
-    .sort((a, b) => b.check_in.localeCompare(a.check_in));
-  const months = [...new Set(monthRecords.map((r) => r.check_in.slice(0, 7)))].sort().reverse();
-  if (!months.includes(monthPrefix)) months.unshift(monthPrefix);
+  // Today's reservations
+  const studentsById = new Map(
+    (data.students || []).map((s) => [s.student_id, s])
+  );
+  const machinesById = new Map(
+    (data.machines || []).map((m) => [m.machine_id, m])
+  );
+  const todaysReservations = (data.reservations || []).filter(
+    (r) =>
+      r.lab_id === assistantLabId &&
+      r.day_date === data.clock_date &&
+      (r.status === "ACTIVE" || r.status === "CHECKED_IN")
+  );
+  const eligibleNoShows = Number(data.metrics?.eligible_no_shows_now || 0);
+  const assistantLab = labsById.get(assistantLabId);
+  const assistantLabName = assistantLab
+    ? assistantLab.name
+    : assistantLabId || t("common.laboratory");
+
+  // Machine Floorplan data
+  const activeMachineLab =
+    labsById.get(machineLabId) || (data.labs || [])[0] || null;
+  const activeMachineLabId = activeMachineLab ? activeMachineLab.lab_id : "";
+  const labMachines = (data.machines || []).filter(
+    (m) => m.lab_id === activeMachineLabId
+  );
+  const occupiedMachineIds = new Set(
+    (data.reservations || [])
+      .filter(
+        (r) =>
+          r.lab_id === activeMachineLabId &&
+          r.is_occupying &&
+          r.day_date === data.clock_date &&
+          r.start_time <= data.clock_time &&
+          data.clock_time < r.end_time
+      )
+      .map((r) => r.machine_id)
+  );
+  const inServiceCount = labMachines.filter(
+    (m) => m.status === "IN_SERVICE"
+  ).length;
+  const outOfServiceCount = labMachines.length - inServiceCount;
+
+  // Attendance history
+  const currentMonth = String(data.clock_date || "").slice(0, 7);
+  const monthRecords = (data.attendance_records || [])
+    .filter(
+      (r) =>
+        r.assistant_id === assistantId &&
+        String(r.check_in || "").slice(0, 7) === currentMonth
+    )
+    .sort((a, b) => String(b.check_in).localeCompare(String(a.check_in)));
+
+  const shiftLab = openRecord
+    ? labsById.get(openRecord.lab_id)
+    : targetShift
+      ? labsById.get(targetShift.lab_id)
+      : null;
+  const shiftLabName = openRecord
+    ? shiftLab?.name || openRecord.lab_id
+    : targetShift
+      ? shiftLab?.name || targetShift.lab_id
+      : t("asst.noScheduledShifts");
+  const shiftCampus = shiftLab?.campus || "";
+  const showSurcharge = Boolean(
+    openRecord?.qualifies_for_surcharge ||
+      (!openRecord && targetShift?.qualifies_for_surcharge)
+  );
+
+  const shiftStatusClass = openRecord
+    ? "is-open"
+    : targetShift && isCurrentShift
+      ? "is-info"
+      : "is-muted";
+  const shiftStatusLabel = openRecord
+    ? t("asst.status.inShift")
+    : targetShift && isCurrentShift
+      ? t("asst.status.activeShift")
+      : targetShift
+        ? t("asst.status.nextShift")
+        : t("asst.status.noShift");
+
+  const ctaButtonStyle = {
+    width: "auto",
+    height: "40px",
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: "0.45rem",
+    whiteSpace: "nowrap" as const,
+  };
+
+  const tabs: { id: AssistantTab; label: string; icon: ReactNode }[] = [
+    {
+      id: "ops",
+      label: t("asst.shiftAttendance"),
+      icon: (
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="9" />
+          <polyline points="12 7 12 12 15.5 14" />
+        </svg>
+      ),
+    },
+    {
+      id: "stations",
+      label: t("asst.machineStatus"),
+      icon: (
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="3" y="4" width="7" height="7" rx="1.5" />
+          <rect x="14" y="4" width="7" height="7" rx="1.5" />
+          <rect x="3" y="14" width="7" height="7" rx="1.5" />
+          <rect x="14" y="14" width="7" height="7" rx="1.5" />
+        </svg>
+      ),
+    },
+    {
+      id: "history",
+      label: t("asst.historyTitle"),
+      icon: (
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="3" y="4" width="18" height="17" rx="2" />
+          <path d="M8 2v4M16 2v4M3 10h18" />
+        </svg>
+      ),
+    },
+  ];
+
+  const renderStationTile = (m: MachineDTO, monitor: MonitorEdge) => {
+    const isOos = m.status === "OUT_OF_SERVICE";
+    const isBusy = !isOos && occupiedMachineIds.has(m.machine_id);
+    const benchCode = m.code.match(/(\d+)$/)?.[1]?.padStart(2, "0") ?? m.code;
+    const shortCode = formatMachineCode(m.code);
+    const stateLabel = isOos
+      ? t("asst.state.oos")
+      : isBusy
+        ? t("asst.state.busy")
+        : t("asst.state.inService");
+    const actionHint = isOos
+      ? t("asst.hint.returnService")
+      : t("asst.hint.reportOos");
+
+    return (
+      <button
+        key={m.machine_id}
+        type="button"
+        className={`bench-tile ${isOos ? "is-oos" : isBusy ? "is-in-use" : ""}`}
+        disabled={pendingAction}
+        aria-pressed={isOos}
+        aria-label={`${m.code}, ${stateLabel}, ${actionHint}`}
+        title={`${shortCode} · ${stateLabel}`}
+        onClick={() => void handleToggleMachine(m.machine_id)}
+      >
+        <span
+          className={`bench-monitor-bar is-${monitor}`}
+          aria-hidden="true"
+        />
+        <span className="bench-top-row">
+          <span className="bench-id">{benchCode}</span>
+          {isOos ? (
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          ) : (
+            <span className="bench-status-dot" aria-hidden="true" />
+          )}
+        </span>
+      </button>
+    );
+  };
 
   return (
-    <>
-      <PageHeader
-        title={t("asst.title", { name: cleanName(me.full_name).split(" ")[0] })}
-        subtitle={t("asst.subtitle")}
-        aside={
-          <div className="header-meter">
-            <div className="header-meter-text">
-              <span className="muted small">
-                {t("asst.weekLoad")} · {t("common.category", { cat: me.category })}
-              </span>
-              <strong className="tabular">{t("common.ofHours", { used: formatHours(weekHours, lang), max: me.weekly_hours_cap })}</strong>
-            </div>
-            <Meter
-              value={weekHours}
-              max={me.weekly_hours_cap}
-              label={t("asst.weekLoad")}
-              valueText={t("common.ofHours", { used: formatHours(weekHours, lang), max: me.weekly_hours_cap })}
-            />
-          </div>
-        }
-      />
-
-      {me.status !== "ACTIVE" && (
-        <Callout tone="danger" title={t("asst.inactiveTitle", { status: t(STATUS_KEY[me.status]) })}>
-          {t("asst.inactiveBody")}
-        </Callout>
-      )}
-
-      <Tabs
-        idPrefix="asst"
-        label={t("asst.tabsLabel")}
-        value={tab}
-        onChange={setTab}
-        items={[
-          { id: "shift", label: t("asst.tab.shift"), icon: "clock" },
-          { id: "machines", label: t("asst.tab.machines"), icon: "monitor" },
-          { id: "hours", label: t("asst.tab.hours"), icon: "history" },
-        ]}
-      />
-
-      {tab === "shift" && (
-        <TabPanel idPrefix="asst" id="shift">
-          <div className="grid-main-side">
-            <div className="stack">
-              <section className={`duty ${onDuty ? "is-on" : ""}`} aria-labelledby="duty-title">
-                {focusShift ? (
-                  <>
-                    <div className="duty-head">
-                      <p className="eyebrow" id="duty-title">
-                        {openRecord ? t("asst.duty.inProgress") : currentShift ? t("asst.duty.now") : t("asst.duty.next")}
-                      </p>
-                      <div className="badge-row">
-                        {focusShift.qualifies_for_surcharge && (
-                          <Badge tone="surcharge" icon="moonStar">
-                            {t("common.surcharge")}
-                          </Badge>
-                        )}
-                        {focusShift.accepted_outside_availability && <Badge tone="info">{t("shift.accepted")}</Badge>}
-                      </div>
-                    </div>
-                    <h2 className="duty-lab">{labName(data, focusShift.lab_id)}</h2>
-                    <p className="duty-when">
-                      {formatDateLong(focusShift.day_date, lang)} ·{" "}
-                      <strong className="tabular">{formatTimeRange(focusShift.start_time, focusShift.end_time)}</strong>
-                    </p>
-                    <div className="duty-status" aria-live="polite">
-                      {openRecord ? (
-                        <Status tone="success">
-                          {t("asst.checkedInAt", {
-                            time: openRecord.check_in.slice(11, 16),
-                            elapsed: formatDuration(Math.max(0, diffMinutes(openRecord.check_in, data.clock.slice(0, 16)))),
-                          })}
-                        </Status>
-                      ) : (
-                        <Status tone="neutral">{t("asst.notCheckedIn")}</Status>
-                      )}
-                    </div>
-                    <div className="duty-actions">
-                      {openRecord ? (
-                        <button
-                          type="button"
-                          className="btn btn-danger btn-xl"
-                          disabled={busy !== null || diffMinutes(openRecord.check_in, data.clock.slice(0, 16)) <= 0}
-                          title={diffMinutes(openRecord.check_in, data.clock.slice(0, 16)) <= 0 ? t("err.checkout.hint") : undefined}
-                          onClick={() => void markAttendance("checkout")}
-                        >
-                          <Icon name="logout" size={20} />
-                          {busy === "checkout" ? t("common.working") : t("asst.checkout")}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-xl"
-                          disabled={!currentShift || busy !== null || me.status !== "ACTIVE"}
-                          onClick={() => void markAttendance("checkin")}
-                        >
-                          <Icon name="login" size={20} />
-                          {busy === "checkin" ? t("common.working") : t("asst.checkin")}
-                        </button>
-                      )}
-                      {openRecord && diffMinutes(openRecord.check_in, data.clock.slice(0, 16)) <= 0 && (
-                        <p className="field-hint">{t("err.checkout.hint")}</p>
-                      )}
-                      {!openRecord && !currentShift && (
-                        <p className="field-hint">
-                          {t("asst.checkinFrom", {
-                            time: fromMinutes(toMinutes(focusShift.start_time) - EARLY_CHECKIN_MINUTES),
-                            date: formatDateShort(focusShift.day_date, lang),
-                          })}
-                        </p>
-                      )}
-                    </div>
-                    <p className="duty-note">
-                      <Icon name="info" size={14} />
-                      {t("asst.payNote")}
-                    </p>
-                  </>
-                ) : (
-                  <EmptyState icon="calendar" title={t("asst.noShifts")}>
-                    {t("asst.noShiftsBody")}
-                  </EmptyState>
-                )}
-              </section>
-
-              {dutyLab && (
-                <Section
-                  title={t("asst.todayRes", { lab: dutyLab.name })}
-                  description={t("asst.todayResDesc", { min: NO_SHOW_GRACE_MINUTES })}
-                  actions={
+    <div className="fluent-shell">
+      <div className="split-workspace">
+        <section className="workspace-left">
+          <div className="inline-stepper-bar">
+            <ol
+              className="stepper stepper-icons"
+              aria-label={t("asst.title")}
+            >
+              {tabs.map((tab) => {
+                const active = tab.id === activeTab;
+                return (
+                  <li key={tab.id} className="stepper-item">
                     <button
                       type="button"
-                      className="btn btn-secondary btn-sm"
-                      disabled={busy !== null || noShows.length === 0}
-                      onClick={() => void releaseNoShows()}
+                      className={`stepper-icon-btn ${active ? "is-active" : ""}`}
+                      title={tab.label}
+                      aria-label={tab.label}
+                      aria-current={active ? "page" : undefined}
+                      onClick={() => setActiveTab(tab.id)}
                     >
-                      <Icon name="ban" size={14} />
-                      {t("asst.releaseBtn", { n: noShows.length })}
+                      {tab.icon}
+                      <span className="stepper-btn-label">{tab.label}</span>
                     </button>
-                  }
-                >
-                  {todaysReservations.length === 0 ? (
-                    <EmptyState icon="calendar" title={t("asst.noResToday")} />
-                  ) : (
-                    <ul className="res-list">
-                      {todaysReservations.map((r) => {
-                        const m = data.machines.find((x) => x.machine_id === r.machine_id);
-                        const st = RES_STATUS[r.status];
-                        const student = data.students.find((s) => s.student_id === r.student_id);
-                        const canArrive =
-                          r.status === "ACTIVE" && !r.is_no_show_now && now.minutes >= toMinutes(r.start_time) - NO_SHOW_GRACE_MINUTES;
-                        return (
-                          <li key={r.reservation_id} className={`res-item ${r.is_no_show_now ? "is-alert" : ""}`}>
-                            <div className="res-when">
-                              <span className="res-date mono">{m ? stationNumber(m.code) : "—"}</span>
-                              <span className="res-time tabular">{formatTimeRange(r.start_time, r.end_time)}</span>
-                            </div>
-                            <div className="res-what">
-                              <span className="res-lab">{cleanName(student?.full_name) || r.student_id}</span>
-                              <span className="muted small mono">{r.student_id}</span>
-                              {r.is_no_show_now && (
-                                <span className="small text-danger">{t("asst.noShowLine", { time: fromMinutes(toMinutes(r.start_time) + NO_SHOW_GRACE_MINUTES) })}</span>
-                              )}
-                            </div>
-                            {r.is_no_show_now ? (
-                              <Badge tone="danger" icon="alert">
-                                {t("asst.noShow")}
-                              </Badge>
-                            ) : canArrive ? (
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                disabled={busy !== null}
-                                onClick={() => void confirmArrival(r)}
-                              >
-                                <Icon name="check" size={14} />
-                                {t("asst.confirmArrival")}
-                              </button>
-                            ) : (
-                              <Badge tone={st.tone}>{t(st.key)}</Badge>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </Section>
-              )}
-            </div>
-
-            <Section title={t("asst.upcoming")} description={t("asst.upcomingDesc")}>
-              {upcoming.length === 0 ? (
-                <EmptyState icon="calendar" title={t("asst.noUpcoming")} />
-              ) : (
-                <ul className="shift-list">
-                  {upcoming.slice(0, 8).map((s) => (
-                    <li key={s.shift_id} className="shift-item">
-                      <div>
-                        <p className="shift-item-date">{formatDateShort(s.day_date, lang)}</p>
-                        <p className="muted small">{labName(data, s.lab_id)}</p>
-                      </div>
-                      <div className="shift-item-right">
-                        <span className="tabular">{formatTimeRange(s.start_time, s.end_time)}</span>
-                        {s.qualifies_for_surcharge && (
-                          <Badge tone="surcharge" icon="moonStar">
-                            {t("common.surchargeShort")}
-                          </Badge>
-                        )}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Section>
+                  </li>
+                );
+              })}
+            </ol>
           </div>
-        </TabPanel>
-      )}
 
-      {tab === "machines" && (
-        <TabPanel idPrefix="asst" id="machines">
-          {!dutyLab ? (
-            <Section>
-              <EmptyState icon="lock" title={t("asst.machinesOffDuty")}>
-                {t("asst.machinesOffDutyBody")}
-              </EmptyState>
-            </Section>
-          ) : (
-            <MachinesPanel
-              data={data}
-              labId={dutyLab.lab_id}
-              onOpen={(m) => setStationOpen(m)}
-            />
-          )}
-        </TabPanel>
-      )}
+          {activeTab === "ops" && (
+            <div className="ops-workspace">
+              {/* Header */}
+              <header className="ops-header">
+                <h1 className="apple-heading" style={{ margin: 0 }}>
+                  <span className="apple-heading-strong">{t("asst.title")}</span>{" "}
+                  <span className="apple-heading-muted">
+                    {assistant
+                      ? t("asst.subtitleNamed", { name: assistant.full_name })
+                      : t("asst.subtitleFallback")}
+                  </span>
+                </h1>
 
-      {tab === "hours" && (
-        <TabPanel idPrefix="asst" id="hours">
-          <div className="stack">
-            {months.map((mk) => {
-              const recs = monthRecords.filter((r) => r.check_in.startsWith(mk));
-              const total = recs.reduce((s, r) => s + r.worked_hours, 0);
-              const surcharge = recs.filter((r) => r.qualifies_for_surcharge).reduce((s, r) => s + r.worked_hours, 0);
-              const [y, m] = mk.split("-").map(Number);
-              const closed = data.closures.some((c) => c.year === y && c.month === m);
-              return (
-                <Section
-                  key={mk}
-                  title={formatMonth(y, m, lang)}
-                  description={t("asst.hoursDesc")}
-                  actions={
-                    closed ? (
-                      <Badge tone="neutral" icon="lock">
-                        {t("closure.closedBadge")}
-                      </Badge>
-                    ) : (
-                      <Badge tone="info">{t("closure.openBadge")}</Badge>
-                    )
-                  }
-                >
-                  {recs.length === 0 ? (
-                    <EmptyState icon="history" title={t("asst.noRecords")} />
-                  ) : (
+                <div className="ops-header-meta">
+                  {assistant && (
                     <>
-                      <div className="table-wrap">
-                        <table className="table table-stack">
-                          <caption className="sr-only">{t("asst.recordsCaption", { month: formatMonth(y, m, lang) })}</caption>
-                          <thead>
-                            <tr>
-                              <th scope="col">{t("common.date")}</th>
-                              <th scope="col">{t("common.laboratory")}</th>
-                              <th scope="col">{t("asst.in")}</th>
-                              <th scope="col">{t("asst.out")}</th>
-                              <th scope="col" className="num">
-                                {t("common.hours")}
-                              </th>
-                              <th scope="col">{t("asst.condition")}</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {recs.map((r) => (
-                              <tr key={r.record_id}>
-                                <td data-label={t("common.date")}>{formatDateShort(r.check_in.slice(0, 10), lang)}</td>
-                                <td data-label={t("common.laboratory")}>{labName(data, r.lab_id)}</td>
-                                <td data-label={t("asst.in")} className="tabular">
-                                  {r.check_in.slice(11, 16)}
-                                </td>
-                                <td data-label={t("asst.out")} className="tabular">
-                                  {r.check_out ? r.check_out.slice(11, 16) : <Status tone="success">{t("asst.open")}</Status>}
-                                </td>
-                                <td data-label={t("common.hours")} className="num tabular">
-                                  {r.is_closed ? formatHours(r.worked_hours, lang) : "—"}
-                                </td>
-                                <td data-label={t("asst.condition")}>
-                                  {r.qualifies_for_surcharge ? (
-                                    <Badge tone="surcharge" icon="moonStar">
-                                      {t("common.surchargeShort")}
-                                    </Badge>
-                                  ) : (
-                                    <span className="muted">{t("asst.regular")}</span>
-                                  )}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                      <KeyValue
-                        items={[
-                          { label: t("asst.totalWorked"), value: <strong>{formatHours(total, lang)}</strong> },
-                          { label: t("asst.totalSurcharge"), value: formatHours(surcharge, lang) },
-                        ]}
-                      />
+                      <span>
+                        {t("asst.weekLoad", {
+                          cat: assistant.category,
+                          used: assistant.assigned_hours_current_week,
+                          cap: assistant.weekly_hours_cap,
+                        })}
+                      </span>
+                      <span className="ops-header-sep" aria-hidden="true" />
                     </>
                   )}
-                </Section>
-              );
-            })}
-            <p className="field-hint">
-              <Icon name="info" size={14} /> {t("asst.statusLine", { status: t(STATUS_KEY[me.status]) })}{" "}
-              <Status tone={statusTone}>{t(STATUS_KEY[me.status])}</Status>
-            </p>
-          </div>
-        </TabPanel>
-      )}
+                  <span className={`ops-status ${shiftStatusClass}`}>
+                    <span className="ops-status-sq" aria-hidden="true" />
+                    <span>{shiftStatusLabel}</span>
+                  </span>
+                </div>
+              </header>
 
-      {stationOpen && (
-        <StationDialog
-          data={data}
-          machine={stationOpen}
-          busy={busy === `machine-${stationOpen.machine_id}`}
-          onClose={() => setStationOpen(null)}
-          onToggle={() => void toggleMachine(stationOpen)}
-        />
-      )}
-    </>
-  );
-}
+              {/* Top Focus Shift Card */}
+              <section
+                className={`ops-shift-bar ${
+                  openRecord ? "is-live" : targetShift ? "is-ready" : ""
+                }`}
+                aria-label={t("asst.shiftAttendance")}
+              >
+                <div className="ops-shift-main">
+                  {(openRecord || targetShift) && (
+                    <span
+                      className={`apple-eyebrow ${openRecord ? "is-green" : ""}`}
+                    >
+                      {shiftStatusLabel}
+                    </span>
+                  )}
+                  <div className="ops-shift-top">
+                    <span className="ops-shift-title">{shiftLabName}</span>
+                    {showSurcharge && (
+                      <span className="ops-tag is-accent">
+                        {t("common.surchargeShort")}
+                      </span>
+                    )}
+                  </div>
 
-/* ------------------------------------------------------------------------ */
+                  {(openRecord || targetShift) && (
+                    <div className="ops-shift-meta">
+                      {openRecord ? (
+                        <>
+                          {shiftCampus && (
+                            <>
+                              <span>{shiftCampus}</span>
+                              <span aria-hidden="true">·</span>
+                            </>
+                          )}
+                          <span>
+                            {targetShift
+                              ? `${getShortWeekdayFromIso(
+                                  targetShift.day_date,
+                                  lang,
+                                  targetShift.weekday_label
+                                )} ${targetShift.day_date} · ${targetShift.start_time} – ${
+                                  targetShift.end_time
+                                }`
+                              : t("asst.shiftLabel", { id: openRecord.shift_id })}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {t("asst.checkInRecorded")}:{" "}
+                            {formatIsoTimestamp(openRecord.check_in)}
+                          </span>
+                        </>
+                      ) : targetShift ? (
+                        <>
+                          {shiftCampus && (
+                            <>
+                              <span>{shiftCampus}</span>
+                              <span aria-hidden="true">·</span>
+                            </>
+                          )}
+                          <span>
+                            {targetShift.day_date === data.clock_date
+                              ? t("common.today")
+                              : `${getShortWeekdayFromIso(
+                                  targetShift.day_date,
+                                  lang,
+                                  targetShift.weekday_label
+                                )} ${targetShift.day_date}`}{" "}
+                            · {targetShift.start_time} – {targetShift.end_time}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {closedForTarget
+                              ? t("asst.prevCheckout", {
+                                  hrs: Number(closedForTarget.worked_hours).toFixed(2),
+                                })
+                              : t("asst.noCheckin")}
+                          </span>
+                        </>
+                      ) : null}
+                    </div>
+                  )}
+                </div>
 
-function stateText(state: StationState, t: ReturnType<typeof useLanguage>["t"]): string {
-  return state === "oos" ? t("fp.oos") : state === "inuse" ? t("fp.inUse") : t("fp.inService");
-}
+                <div className="ops-shift-actions">
+                  {openRecord ? (
+                    <button
+                      type="button"
+                      id="btn-attendance-cta"
+                      className="btn-cta-primary"
+                      style={ctaButtonStyle}
+                      disabled={pendingAction}
+                      onClick={() =>
+                        void handleAttendance("checkout", openRecord.shift_id)
+                      }
+                    >
+                      <svg
+                        width="16"
+                        height="16"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                        <polyline points="16 17 21 12 16 7" />
+                        <line x1="21" y1="12" x2="9" y2="12" />
+                      </svg>
+                      <span>{t("asst.clockOut")}</span>
+                    </button>
+                  ) : targetShift ? (
+                    <button
+                      type="button"
+                      id="btn-attendance-cta"
+                      className={
+                        assistant?.status === "ACTIVE"
+                          ? "btn-cta-primary"
+                          : "btn-cta-secondary"
+                      }
+                      style={ctaButtonStyle}
+                      disabled={pendingAction || assistant?.status !== "ACTIVE"}
+                      onClick={() =>
+                        void handleAttendance("checkin", targetShift.shift_id)
+                      }
+                    >
+                      <svg
+                        width="16"
+                        height="16"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+                        <polyline points="10 17 15 12 10 7" />
+                        <line x1="15" y1="12" x2="3" y2="12" />
+                      </svg>
+                      <span>{t("asst.clockInShift")}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      id="btn-attendance-cta"
+                      className="btn-cta-secondary"
+                      style={ctaButtonStyle}
+                      disabled
+                    >
+                      <span>{t("asst.clockInShift")}</span>
+                    </button>
+                  )}
+                </div>
+              </section>
 
-function machineState(data: StateSnapshotResponse, m: MachineDTO): StationState {
-  if (m.status === "OUT_OF_SERVICE") return "oos";
-  const now = getNow(data);
-  const inUse = data.reservations.some(
-    (r) =>
-      r.machine_id === m.machine_id &&
-      r.status === "CHECKED_IN" &&
-      r.day_date === now.date &&
-      toMinutes(r.start_time) <= now.minutes &&
-      now.minutes < toMinutes(r.end_time)
-  );
-  return inUse ? "inuse" : "available";
-}
+              {/* Today's Reservations (Borderless on Canvas) */}
+              <section
+                className="ops-section"
+                aria-label={t("asst.shiftAndResAria")}
+              >
+                <div className="ops-section-head">
+                  <div className="ops-section-title-group">
+                    <h2 className="ops-section-title">
+                      {t("asst.todaysReservations")}
+                    </h2>
+                    <p className="ops-section-desc">{assistantLabName}</p>
+                  </div>
+                  <span
+                    className="muted"
+                    style={{
+                      fontSize: "12.5px",
+                      fontWeight: 600,
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {todaysReservations.length}
+                  </span>
+                </div>
 
-function MachinesPanel({
-  data,
-  labId,
-  onOpen,
-}: {
-  data: StateSnapshotResponse;
-  labId: string;
-  onOpen: (m: MachineDTO) => void;
-}) {
-  const { t } = useLanguage();
-  const lab = data.labs.find((l) => l.lab_id === labId)!;
-  const machines = data.machines.filter((m) => m.lab_id === labId);
-  const oos = machines.filter((m) => m.status === "OUT_OF_SERVICE");
-  return (
-    <Section
-      title={t("asst.machinesTitle", { lab: lab.name })}
-      description={t("asst.machinesDesc")}
-      actions={
-        <div className="badge-row">
-          <Badge tone="success">{t("asst.inServiceN", { n: machines.length - oos.length })}</Badge>
-          <Badge tone={oos.length ? "danger" : "neutral"}>{t("asst.oosN", { n: oos.length })}</Badge>
-        </div>
-      }
-    >
-      <FloorplanLegend
-        label={t("fp.legend")}
-        items={[
-          { state: "available", text: t("fp.inService") },
-          { state: "inuse", text: t("fp.inUse") },
-          { state: "oos", text: t("fp.oos") },
-        ]}
-      />
-      <div className="fp-wrap">
-        <LabFloorplan
-          labId={labId}
-          machines={machines}
-          label={t("fp.planOf", { lab: lab.name })}
-          stageId="asst-floorplan"
-          renderTile={(m, monitor) => {
-            const state = machineState(data, m);
-            return (
-              <StationTile
-                key={m.machine_id}
-                machine={m}
-                monitor={monitor}
-                state={state}
-                label={`${t("common.station")} ${stationNumber(m.code)} (${m.code}): ${stateText(state, t)}. ${t("asst.tapToManage")}`}
-                onClick={() => onOpen(m)}
+                {!todaysReservations.length ? (
+                  <div className="ops-empty">
+                    {t("asst.noActiveReservations", { lab: assistantLabName })}
+                  </div>
+                ) : (
+                  <div className="ops-list">
+                    {todaysReservations.map((r) => {
+                      const student = studentsById.get(r.student_id);
+                      const machine = machinesById.get(r.machine_id);
+                      const studentLabel = student
+                        ? student.full_name
+                        : r.student_id;
+                      const machineCode = formatMachineCode(
+                        machine ? machine.code : r.machine_id
+                      );
+
+                      return (
+                        <div key={r.reservation_id} className="ops-list-row">
+                          <div className="ops-list-main">
+                            <div className="ops-list-primary">
+                              <span className="ops-code">{machineCode}</span>
+                              <span className="ops-time">
+                                {r.start_time} – {r.end_time}
+                              </span>
+                              {r.status === "CHECKED_IN" ? (
+                                <span className="ops-status is-open">
+                                  <span
+                                    className="ops-status-sq"
+                                    aria-hidden="true"
+                                  />
+                                  <span>{t("asst.res.inUse")}</span>
+                                </span>
+                              ) : r.is_no_show_now ? (
+                                <span className="ops-status is-danger">
+                                  <span
+                                    className="ops-status-sq"
+                                    aria-hidden="true"
+                                  />
+                                  <span>{t("asst.res.noShow")}</span>
+                                </span>
+                              ) : (
+                                <span className="ops-status is-warn">
+                                  <span
+                                    className="ops-status-sq"
+                                    aria-hidden="true"
+                                  />
+                                  <span>{t("asst.res.reserved")}</span>
+                                </span>
+                              )}
+                            </div>
+                            <div className="ops-list-secondary">
+                              <strong>{studentLabel}</strong>
+                              <span
+                                style={{ fontVariantNumeric: "tabular-nums" }}
+                              >
+                                {r.student_id}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="ops-list-actions">
+                            {r.status === "CHECKED_IN" ? (
+                              <button
+                                type="button"
+                                className="ops-btn"
+                                disabled={pendingAction}
+                                onClick={() =>
+                                  void handleCompleteRes(r.reservation_id)
+                                }
+                              >
+                                <span>{t("student.endSession")}</span>
+                              </button>
+                            ) : r.is_no_show_now ? (
+                              <span className="ops-status is-danger">
+                                {t("asst.res.exceededGrace")}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="ops-btn ops-btn-primary"
+                                disabled={pendingAction}
+                                onClick={() =>
+                                  void handleCheckinRes(r.reservation_id)
+                                }
+                              >
+                                <svg
+                                  width="14"
+                                  height="14"
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2.4"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  aria-hidden="true"
+                                >
+                                  <polyline points="20 6 9 17 4 12" />
+                                </svg>
+                                <span>{t("asst.res.confirmArrival")}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {eligibleNoShows > 0 && (
+                  <div className="ops-section-footer">
+                    <span className="ops-status is-danger">
+                      <span className="ops-status-sq" aria-hidden="true" />
+                      <span style={{ fontVariantNumeric: "tabular-nums" }}>
+                        {eligibleNoShows === 1
+                          ? t("asst.expiredOne")
+                          : t("asst.expiredMany", { count: eligibleNoShows })}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      id="btn-release-noshows"
+                      className="ops-btn ops-btn-danger"
+                      disabled={pendingAction}
+                      onClick={() => void handleReleaseNoShows()}
+                    >
+                      {t("asst.releaseNoShows")}
+                    </button>
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+
+          {activeTab === "stations" && (
+            <div className="floorplan-card">
+              <div className="floorplan-card-head">
+                <div className="apple-heading apple-heading-sm">
+                  <span className="apple-heading-strong">
+                    {t("asst.machineStatus")}
+                  </span>{" "}
+                  <span className="apple-heading-muted">
+                    {t("asst.machineDesc")}
+                  </span>
+                </div>
+                <div
+                  className="multi-cue-legend"
+                  aria-label={t("asst.legendAria")}
+                >
+                  <div className="legend-item">
+                    <span
+                      className="legend-box is-available"
+                      aria-hidden="true"
+                    >
+                      <span className="legend-dot" />
+                    </span>
+                    <span>{t("asst.legend.inService")}</span>
+                  </div>
+                  <div className="legend-item">
+                    <span
+                      className="ops-legend-box is-in-use"
+                      aria-hidden="true"
+                    >
+                      <span
+                        className="legend-dot"
+                        style={{ background: "currentColor" }}
+                      />
+                    </span>
+                    <span>{t("asst.legend.inUse")}</span>
+                  </div>
+                  <div className="legend-item">
+                    <span className="ops-legend-box is-oos" aria-hidden="true">
+                      <svg
+                        width="11"
+                        height="11"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <line x1="18" y1="6" x2="6" y2="18" />
+                        <line x1="6" y1="6" x2="18" y2="18" />
+                      </svg>
+                    </span>
+                    <span>{t("asst.legend.maintenance")}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="ops-floorplan-toolbar">
+                <div className="ops-floorplan-select-wrap">
+                  <label htmlFor="machine-lab-select" className="sr-only">
+                    {t("common.laboratory")}
+                  </label>
+                  <select
+                    id="machine-lab-select"
+                    className="ops-select"
+                    value={activeMachineLabId}
+                    onChange={(e) => setMachineLabId(e.target.value)}
+                  >
+                    {(data.labs || []).map((l) => (
+                      <option key={l.lab_id} value={l.lab_id}>
+                        {l.name} ({l.in_service_count}/{l.total_machines})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="ops-header-meta">
+                  <span className="ops-status is-open">
+                    <span className="ops-status-sq" aria-hidden="true" />
+                    <span>
+                      {t("asst.inServiceCount", { count: inServiceCount })}
+                    </span>
+                  </span>
+                  <span
+                    className={`ops-status ${
+                      outOfServiceCount > 0 ? "is-danger" : "is-muted"
+                    }`}
+                  >
+                    <span className="ops-status-sq" aria-hidden="true" />
+                    <span>
+                      {t("asst.oosCount", { count: outOfServiceCount })}
+                    </span>
+                  </span>
+                </div>
+              </div>
+
+              <LabFloorplan
+                labId={activeMachineLabId}
+                machines={labMachines}
+                emptyMessage={t("asst.noStations")}
+                renderTile={renderStationTile}
               />
-            );
-          }}
-        />
-      </div>
-    </Section>
-  );
-}
+            </div>
+          )}
 
-function StationDialog({
-  data,
-  machine,
-  busy,
-  onClose,
-  onToggle,
-}: {
-  data: StateSnapshotResponse;
-  machine: MachineDTO;
-  busy: boolean;
-  onClose: () => void;
-  onToggle: () => void;
-}) {
-  const { t, lang } = useLanguage();
-  const now = getNow(data);
-  const isOos = machine.status === "OUT_OF_SERVICE";
-  const future = data.reservations.filter(
-    (r) =>
-      r.machine_id === machine.machine_id &&
-      r.status === "ACTIVE" &&
-      compareDateTime(r.day_date, toMinutes(r.end_time), now.date, now.minutes) > 0
-  );
-  const state = machineState(data, machine);
-  return (
-    <Dialog
-      open
-      onClose={onClose}
-      title={`${t("common.station")} ${stationNumber(machine.code)}`}
-      description={`${machine.code} · ${labName(data, machine.lab_id)}`}
-      icon={isOos ? "wrench" : "monitor"}
-      tone={isOos ? "neutral" : future.length ? "warning" : "neutral"}
-      footer={
-        <>
-          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
-            {t("common.cancel")}
-          </button>
-          <button type="button" className={`btn ${isOos ? "btn-primary" : "btn-danger"}`} onClick={onToggle} disabled={busy}>
-            <Icon name={isOos ? "check" : "wrench"} />
-            {busy ? t("common.working") : isOos ? t("asst.markRepaired") : t("asst.markOos")}
-          </button>
-        </>
-      }
-    >
-      <KeyValue
-        items={[
-          {
-            label: t("common.status"),
-            value: <Status tone={isOos ? "danger" : state === "inuse" ? "accent" : "success"}>{stateText(state, t)}</Status>,
-          },
-          { label: t("asst.futureRes"), value: String(future.length) },
-        ]}
-      />
-      {!isOos && future.length > 0 && (
-        <Callout tone="warning" title={t("asst.oosWarnTitle", { n: future.length })}>
-          <ul className="plain-list">
-            {future.slice(0, 5).map((r) => (
-              <li key={r.reservation_id}>
-                {formatDateShort(r.day_date, lang)} · {formatTimeRange(r.start_time, r.end_time)}
-              </li>
-            ))}
-          </ul>
-          {t("asst.oosWarnBody")}
-        </Callout>
-      )}
-      {!isOos && future.length === 0 && <p className="muted">{t("asst.oosHint")}</p>}
-      {isOos && <p className="muted">{t("asst.repairHint")}</p>}
-    </Dialog>
+          {activeTab === "history" && (
+            <div className="ops-workspace">
+              <section
+                id="assistant-history-disclosure"
+                className="ops-section"
+                aria-label={t("asst.historyTitle")}
+              >
+                <div className="ops-section-head">
+                  <div className="ops-section-title-group">
+                    <h2 className="ops-section-title">
+                      {t("asst.historyTitle")}
+                    </h2>
+                    <p
+                      className="ops-section-desc"
+                      style={{ fontVariantNumeric: "tabular-nums" }}
+                    >
+                      {assistant
+                        ? `${assistant.full_name} · ${currentMonth}`
+                        : currentMonth}
+                    </p>
+                  </div>
+                  <span
+                    className="muted"
+                    style={{
+                      fontSize: "12.5px",
+                      fontWeight: 600,
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {monthRecords.length}
+                  </span>
+                </div>
+
+                {!monthRecords.length ? (
+                  <div className="ops-empty">{t("asst.historyEmpty")}</div>
+                ) : (
+                  <div className="ops-table-wrap">
+                    <table className="ops-table">
+                      <thead>
+                        <tr>
+                          <th>{t("asst.table.date")}</th>
+                          <th>{t("asst.table.lab")}</th>
+                          <th>{t("asst.table.in")}</th>
+                          <th>{t("asst.table.out")}</th>
+                          <th>{t("asst.table.hours")}</th>
+                          <th>{t("asst.table.status")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {monthRecords.map((r) => {
+                          const lab = labsById.get(r.lab_id);
+                          const labName = lab ? lab.name : r.lab_id;
+                          return (
+                            <tr key={r.record_id}>
+                              <td
+                                style={{ fontVariantNumeric: "tabular-nums" }}
+                              >
+                                {formatIsoDate(r.check_in)}
+                              </td>
+                              <td>{labName}</td>
+                              <td
+                                style={{ fontVariantNumeric: "tabular-nums" }}
+                              >
+                                {formatIsoTime(r.check_in)}
+                              </td>
+                              <td
+                                style={{ fontVariantNumeric: "tabular-nums" }}
+                              >
+                                {r.is_closed
+                                  ? formatIsoTime(r.check_out)
+                                  : t("asst.table.ongoing")}
+                              </td>
+                              <td
+                                style={{ fontVariantNumeric: "tabular-nums" }}
+                              >
+                                {r.is_closed
+                                  ? `${Number(r.worked_hours).toFixed(2)} h`
+                                  : "—"}
+                                {r.qualifies_for_surcharge && (
+                                  <>
+                                    {" "}
+                                    <span className="ops-tag is-accent">
+                                      +25%
+                                    </span>
+                                  </>
+                                )}
+                              </td>
+                              <td>
+                                {r.is_closed ? (
+                                  <span className="ops-status is-muted">
+                                    <span
+                                      className="ops-status-sq"
+                                      aria-hidden="true"
+                                    />
+                                    <span>{t("asst.table.closed")}</span>
+                                  </span>
+                                ) : (
+                                  <span className="ops-status is-open">
+                                    <span
+                                      className="ops-status-sq"
+                                      aria-hidden="true"
+                                    />
+                                    <span>{t("asst.table.open")}</span>
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
   );
 }

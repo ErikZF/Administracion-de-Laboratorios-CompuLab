@@ -1,35 +1,43 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiClient } from "./api/client";
-import { Icon } from "./components/Icon";
+import { LabRulesModal, MyBookingsModal } from "./components/Modals";
 import { ToastRegion, useToasts } from "./components/ToastRegion";
-import { ROLE_LABEL, Topbar } from "./components/Topbar";
-import { Skeleton } from "./components/ui";
+import { Topbar } from "./components/Topbar";
 import { useLanguage } from "./i18n/LanguageContext";
-import type { TranslateFn } from "./i18n/translations";
-import type { AdvanceClockRequest, RoleId, StateSnapshotResponse } from "./types/api";
-import { describeError } from "./utils/errors";
-import { labName } from "./utils/rules";
+import type { RoleId, StateSnapshotResponse } from "./types/api";
+import {
+  DEFAULT_PERSONA_BY_ROLE,
+  resolveSelectedPersonaId,
+  ROLES,
+} from "./utils/format";
 import { AssistantView } from "./views/AssistantView";
 import { CoordinatorView } from "./views/CoordinatorView";
 import { LoginView } from "./views/LoginView";
 import { StudentView } from "./views/StudentView";
 import { SupportView } from "./views/SupportView";
 
-const STORAGE_THEME_KEY = "sglab-theme";
-const STORAGE_AUTH_KEY = "sglab-auth";
-const ROLE_IDS: RoleId[] = ["student", "assistant", "coordinator", "support"];
-/** Background refresh so "open/closed", no-shows and the clock stay current. */
-const POLL_MS = 30000;
+const STORAGE_THEME_KEY = "compulab-theme";
+const STORAGE_ROLE_KEY = "compulab-role";
+const STORAGE_AUTH_KEY = "compulab-auth";
+const ROLE_IDS = new Set<string>(ROLES.map((r) => r.id));
 
 interface AuthSession {
   role: RoleId;
   personaId: string;
 }
 
-function loadAuth(): AuthSession | null {
+function loadInitialAuth(): AuthSession | null {
   try {
-    const parsed = JSON.parse(localStorage.getItem(STORAGE_AUTH_KEY) ?? "null") as Partial<AuthSession> | null;
-    if (parsed && ROLE_IDS.includes(parsed.role as RoleId) && typeof parsed.personaId === "string" && parsed.personaId) {
+    const raw = localStorage.getItem(STORAGE_AUTH_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AuthSession> | null;
+    if (
+      parsed &&
+      typeof parsed.role === "string" &&
+      ROLE_IDS.has(parsed.role) &&
+      typeof parsed.personaId === "string" &&
+      parsed.personaId.trim().length > 0
+    ) {
       return { role: parsed.role as RoleId, personaId: parsed.personaId };
     }
   } catch {
@@ -38,59 +46,72 @@ function loadAuth(): AuthSession | null {
   return null;
 }
 
-function saveAuth(session: AuthSession | null): void {
+function persistAuth(session: AuthSession | null): void {
   try {
-    if (session) localStorage.setItem(STORAGE_AUTH_KEY, JSON.stringify(session));
-    else localStorage.removeItem(STORAGE_AUTH_KEY);
+    if (session) {
+      localStorage.setItem(STORAGE_AUTH_KEY, JSON.stringify(session));
+    } else {
+      localStorage.removeItem(STORAGE_AUTH_KEY);
+    }
   } catch {
     // Ignore storage access failures.
   }
 }
 
-function initialTheme(): "light" | "dark" {
+function loadInitialRole(initialAuth: AuthSession | null): RoleId {
+  if (initialAuth) return initialAuth.role;
+  try {
+    const saved = localStorage.getItem(STORAGE_ROLE_KEY);
+    if (saved && ROLE_IDS.has(saved)) return saved as RoleId;
+  } catch {
+    // Ignore storage access failures.
+  }
+  return "student";
+}
+
+function getInitialTheme(): "light" | "dark" {
+  try {
+    const saved = localStorage.getItem(STORAGE_THEME_KEY);
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    // Ignore storage access failures.
+  }
   const attr = document.documentElement.getAttribute("data-theme");
   if (attr === "dark" || attr === "light") return attr;
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
-
-export interface Persona {
-  name: string;
-  meta: string;
-  exists: boolean;
-}
-
-function resolvePersona(data: StateSnapshotResponse | null, auth: AuthSession, t: TranslateFn): Persona {
-  if (!data) return { name: "", meta: auth.personaId, exists: true };
-  if (auth.role === "student") {
-    const s = data.students.find((x) => x.student_id === auth.personaId);
-    return { name: s?.full_name ?? "", meta: s ? `${t("common.carne")} ${s.student_id}` : "", exists: !!s };
-  }
-  if (auth.role === "assistant") {
-    const a = data.assistants.find((x) => x.assistant_id === auth.personaId);
-    return {
-      name: a?.full_name ?? "",
-      meta: a ? `${a.assistant_id} · ${t("common.category", { cat: a.category })}` : "",
-      exists: !!a,
-    };
-  }
-  const c = data.coordinators.find((x) => x.coordinator_id === auth.personaId);
-  return {
-    name: c?.full_name ?? "",
-    meta: c ? (c.assigned_lab_id ? labName(data, c.assigned_lab_id) : t("role.supportLong")) : "",
-    exists: !!c,
-  };
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches
+    ? "dark"
+    : "light";
 }
 
 export function App() {
   const { t } = useLanguage();
   const [data, setData] = useState<StateSnapshotResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<unknown>(null);
-  const [auth, setAuth] = useState<AuthSession | null>(loadAuth);
-  const [theme, setTheme] = useState<"light" | "dark">(initialTheme);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [auth, setAuth] = useState<AuthSession | null>(loadInitialAuth);
+  const [activeRole, setActiveRole] = useState<RoleId>(() =>
+    loadInitialRole(loadInitialAuth())
+  );
+  const [selectedLabId, setSelectedLabId] = useState<string | null>(null);
+  const [selectedPersonaByRole, setSelectedPersonaByRole] = useState<
+    Record<RoleId, string>
+  >(() => {
+    const initialAuth = loadInitialAuth();
+    if (initialAuth) {
+      return {
+        ...DEFAULT_PERSONA_BY_ROLE,
+        [initialAuth.role]: initialAuth.personaId,
+      };
+    }
+    return { ...DEFAULT_PERSONA_BY_ROLE };
+  });
+  const [theme, setTheme] = useState<"light" | "dark">(getInitialTheme);
+
+  const [labRulesOpen, setLabRulesOpen] = useState(false);
+  const [myBookingsOpen, setMyBookingsOpen] = useState(false);
+
   const { toasts, showToast, dismissToast } = useToasts();
-  const tRef = useRef(t);
-  tRef.current = t;
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -101,184 +122,218 @@ export function App() {
     }
   }, [theme]);
 
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+  }, []);
+
   const refreshState = useCallback(async () => {
     const payload = await apiClient.getState();
     setData(payload);
-    setLoadError(null);
+    setSelectedLabId((prev) => {
+      if (prev && payload.labs.some((l) => l.lab_id === prev)) return prev;
+      return payload.labs[0]?.lab_id || null;
+    });
   }, []);
 
-  const loadInitial = useCallback(async () => {
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  const loadInitialState = useCallback(async () => {
     setLoading(true);
     try {
       await refreshState();
+      setLoadError(null);
     } catch (err) {
-      setLoadError(err);
+      setLoadError(
+        err instanceof Error ? err.message : tRef.current("app.loadErrorFallback")
+      );
     } finally {
       setLoading(false);
     }
   }, [refreshState]);
 
   useEffect(() => {
-    void loadInitial();
-  }, [loadInitial]);
+    void loadInitialState();
+  }, [loadInitialState]);
 
-  // Silent background refresh while the tab is visible.
   useEffect(() => {
     if (!auth) return;
-    const id = window.setInterval(() => {
-      if (document.visibilityState === "visible") refreshState().catch(() => undefined);
-    }, POLL_MS);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") refreshState().catch(() => undefined);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (labRulesOpen) setLabRulesOpen(false);
+        if (myBookingsOpen) setMyBookingsOpen(false);
+      }
     };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      window.clearInterval(id);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [auth, refreshState]);
 
-  const persona = auth ? resolvePersona(data, auth, t) : null;
-
-  // A persona that no longer exists (e.g. after a data reset) ends the session.
-  useEffect(() => {
-    if (auth && data && persona && !persona.exists) {
-      setAuth(null);
-      saveAuth(null);
-    }
-  }, [auth, data, persona]);
-
-  useEffect(() => {
-    const viewTitle = auth ? t(`title.${auth.role}` as const) : t("title.login");
-    document.title = `${viewTitle} · SGLab`;
-  }, [auth, t]);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [auth, labRulesOpen, myBookingsOpen]);
 
   const handleLogin = useCallback((role: RoleId, personaId: string) => {
-    const session = { role, personaId };
+    const session: AuthSession = { role, personaId };
     setAuth(session);
-    saveAuth(session);
-    window.scrollTo(0, 0);
+    setActiveRole(role);
+    setSelectedPersonaByRole((prev) => ({
+      ...prev,
+      [role]: personaId,
+    }));
+    persistAuth(session);
+    try {
+      localStorage.setItem(STORAGE_ROLE_KEY, role);
+    } catch {
+      // Ignore storage access failures.
+    }
   }, []);
 
   const handleLogout = useCallback(() => {
     setAuth(null);
-    saveAuth(null);
+    setLabRulesOpen(false);
+    setMyBookingsOpen(false);
+    persistAuth(null);
   }, []);
 
-  const handleAdvanceClock = useCallback(
-    async (body: AdvanceClockRequest) => {
-      try {
-        const res = await apiClient.advanceClock(body);
-        await refreshState();
-        showToast(tRef.current("app.clockUpdated", { time: res.clock_display }), { kind: "info" });
-      } catch (err) {
-        const e = describeError(err, tRef.current);
-        showToast(
-          e.code === "SERVER_ERROR" ? tRef.current("app.clockUnavailable") : e.title,
-          { kind: "error", detail: e.code === "SERVER_ERROR" ? tRef.current("app.clockUnavailableHint") : e.hint }
-        );
-      }
-    },
-    [refreshState, showToast]
+  const selectedPersonaId = resolveSelectedPersonaId(
+    data,
+    activeRole,
+    selectedPersonaByRole
   );
 
-  const handleResetDemo = useCallback(async () => {
-    try {
-      await apiClient.resetDemo();
-      await refreshState();
-      showToast(tRef.current("app.demoReset"), { kind: "success" });
-    } catch (err) {
-      const e = describeError(err, tRef.current);
-      showToast(e.title, { kind: "error", detail: e.hint });
-    }
-  }, [refreshState, showToast]);
-
-  const toastRegion = (
-    <ToastRegion toasts={toasts} onDismiss={dismissToast} onUndoError={(msg) => showToast(msg, { kind: "error" })} />
-  );
-
-  if (!auth || !persona) {
+  if (!auth) {
     return (
       <>
+        <a className="skip-link" href="#app-main">
+          {t("app.skipToMain")}
+        </a>
         <LoginView
           data={data}
           loading={loading}
           loadError={loadError}
           theme={theme}
-          onToggleTheme={() => setTheme((p) => (p === "dark" ? "light" : "dark"))}
-          onRetry={() => void loadInitial()}
+          onToggleTheme={toggleTheme}
+          onRetry={() => void loadInitialState()}
           onLogin={handleLogin}
         />
-        {toastRegion}
+        <ToastRegion
+          toasts={toasts}
+          onDismiss={dismissToast}
+          onUndoError={(msg) => showToast(msg, { kind: "error" })}
+        />
       </>
     );
   }
-
-  const err = loadError ? describeError(loadError, t) : null;
 
   return (
     <>
       <a className="skip-link" href="#app-main">
         {t("app.skipToMain")}
       </a>
+
       <Topbar
         data={data}
-        role={auth.role}
-        personaId={auth.personaId}
-        personaName={persona.name || auth.personaId}
-        personaMeta={persona.meta}
+        activeRole={activeRole}
+        selectedPersonaId={selectedPersonaId}
         theme={theme}
-        onToggleTheme={() => setTheme((p) => (p === "dark" ? "light" : "dark"))}
-        onAdvanceClock={handleAdvanceClock}
-        onResetDemo={handleResetDemo}
+        onToggleTheme={toggleTheme}
+        onOpenMyBookings={() => setMyBookingsOpen(true)}
+        onOpenLabRules={() => setLabRulesOpen(true)}
         onLogout={handleLogout}
       />
-      <main id="app-main" className="main" tabIndex={-1} aria-busy={loading}>
-        {loading && !data && (
-          <div className="page" aria-label={t("app.loading")}>
-            <Skeleton className="sk-title" />
-            <Skeleton className="sk-line" />
-            <div className="grid-2">
-              <Skeleton className="sk-card" />
-              <Skeleton className="sk-card" />
+
+      <main id="app-main" className="app-main" tabIndex={-1}>
+        {loading && (
+          <section id="skeleton-view" aria-label={t("app.loadingWorkspace")}>
+            <div className="page-header">
+              <div className="skeleton-stack">
+                <div className="skeleton skeleton-title" />
+                <div className="skeleton skeleton-subtitle" />
+              </div>
+              <div className="skeleton skeleton-pill" />
             </div>
-          </div>
+            <div className="bento-grid">
+              <div className="card span-8">
+                <div className="skeleton skeleton-block" />
+              </div>
+              <div className="card span-4">
+                <div className="skeleton skeleton-block" />
+              </div>
+            </div>
+          </section>
         )}
 
-        {!data && !loading && err && (
-          <div className="page">
-            <div className="error-page" role="alert">
-              <Icon name="alert" size={28} />
-              <h1>{t("app.loadErrorTitle")}</h1>
-              <p>{err.hint}</p>
-              <button type="button" className="btn btn-primary" onClick={() => void loadInitial()}>
-                <Icon name="refresh" />
+        {!loading && loadError && (
+          <div className="card">
+            <h1 className="card-title">{t("app.loadErrorTitle")}</h1>
+            <p className="card-desc">{loadError}</p>
+            <div>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => window.location.reload()}
+              >
                 {t("app.retry")}
               </button>
             </div>
           </div>
         )}
 
-        {data && (
-          <div className="page" data-role={auth.role} aria-label={t(ROLE_LABEL[auth.role])}>
-            {auth.role === "student" && (
-              <StudentView data={data} personaId={auth.personaId} onRefresh={refreshState} onToast={showToast} />
+        {!loading && !loadError && data && (
+          <div id="role-mount">
+            {activeRole === "student" && (
+              <StudentView
+                data={data}
+                selectedPersonaId={selectedPersonaId}
+                selectedLabId={selectedLabId}
+                onRefresh={refreshState}
+                onToast={showToast}
+              />
             )}
-            {auth.role === "assistant" && (
-              <AssistantView data={data} personaId={auth.personaId} onRefresh={refreshState} onToast={showToast} />
+            {activeRole === "assistant" && (
+              <AssistantView
+                data={data}
+                selectedPersonaId={selectedPersonaId}
+                selectedLabId={selectedLabId}
+                onRefresh={refreshState}
+                onToast={showToast}
+              />
             )}
-            {auth.role === "coordinator" && (
-              <CoordinatorView data={data} personaId={auth.personaId} onRefresh={refreshState} onToast={showToast} />
+            {activeRole === "coordinator" && (
+              <CoordinatorView
+                data={data}
+                selectedPersonaId={selectedPersonaId}
+                onRefresh={refreshState}
+                onToast={showToast}
+              />
             )}
-            {auth.role === "support" && (
-              <SupportView data={data} personaId={auth.personaId} onRefresh={refreshState} onToast={showToast} />
+            {activeRole === "support" && (
+              <SupportView
+                data={data}
+                selectedPersonaId={selectedPersonaId}
+                onRefresh={refreshState}
+                onToast={showToast}
+              />
             )}
           </div>
         )}
       </main>
-      {toastRegion}
+
+      <ToastRegion
+        toasts={toasts}
+        onDismiss={dismissToast}
+        onUndoError={(msg) => showToast(msg, { kind: "error" })}
+      />
+
+      <LabRulesModal
+        open={labRulesOpen}
+        onClose={() => setLabRulesOpen(false)}
+      />
+
+      <MyBookingsModal
+        open={myBookingsOpen}
+        onClose={() => setMyBookingsOpen(false)}
+        data={data}
+        studentId={selectedPersonaId}
+      />
     </>
   );
 }
-
 export default App;

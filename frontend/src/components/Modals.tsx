@@ -1,223 +1,263 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useState } from "react";
 import { useLanguage } from "../i18n/LanguageContext";
-import { Icon, type IconName } from "./Icon";
+import type { TranslationKey } from "../i18n/translations";
+import type { StateSnapshotResponse } from "../types/api";
 
-/**
- * Accessible modal built on the native <dialog> element: showModal() gives
- * focus containment, inert background and Escape-to-close for free, and the
- * browser returns focus to the opener when it closes.
- */
-export function Dialog({
-  open,
-  onClose,
-  title,
-  description,
-  icon,
-  tone = "neutral",
-  children,
-  footer,
-  size = "md",
-}: {
+interface LabRulesModalProps {
   open: boolean;
   onClose: () => void;
-  title: ReactNode;
-  description?: ReactNode;
-  icon?: IconName;
-  tone?: "neutral" | "danger" | "warning";
-  children?: ReactNode;
-  footer?: ReactNode;
-  size?: "md" | "lg";
-}) {
-  const { t } = useLanguage();
-  const ref = useRef<HTMLDialogElement | null>(null);
-  const titleId = useId();
-  const descId = useId();
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (open && !el.open) el.showModal();
-    if (!open && el.open) el.close();
-  }, [open]);
-
-  return (
-    <dialog
-      ref={ref}
-      className={`dialog dialog-${size} dialog-${tone}`}
-      aria-labelledby={titleId}
-      aria-describedby={description ? descId : undefined}
-      onCancel={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      {open && (
-        <div className="dialog-inner">
-          <div className="dialog-head">
-            {icon && (
-              <span className={`dialog-icon dialog-icon-${tone}`}>
-                <Icon name={icon} size={20} />
-              </span>
-            )}
-            <div className="dialog-head-text">
-              <h2 id={titleId} className="dialog-title">
-                {title}
-              </h2>
-              {description && (
-                <p id={descId} className="dialog-desc">
-                  {description}
-                </p>
-              )}
-            </div>
-            <button type="button" className="icon-btn" onClick={onClose} aria-label={t("common.close")}>
-              <Icon name="x" size={18} />
-            </button>
-          </div>
-          {children && <div className="dialog-body">{children}</div>}
-          {footer && <div className="dialog-foot">{footer}</div>}
-        </div>
-      )}
-    </dialog>
-  );
 }
 
-/**
- * Confirmation for consequential actions. When `acknowledge` is given the
- * user must tick it first (used for irreversible operations).
- */
-export function ConfirmDialog({
-  open,
-  title,
-  description,
-  children,
-  confirmLabel,
-  tone = "danger",
-  icon = "alert",
-  acknowledge,
-  busy = false,
-  onConfirm,
-  onCancel,
-}: {
-  open: boolean;
-  title: ReactNode;
-  description?: ReactNode;
-  children?: ReactNode;
-  confirmLabel: string;
-  tone?: "danger" | "warning";
-  icon?: IconName;
-  acknowledge?: string;
-  busy?: boolean;
-  onConfirm: () => void;
-  onCancel: () => void;
-}) {
+export function LabRulesModal({ open, onClose }: LabRulesModalProps) {
   const { t } = useLanguage();
-  const [ack, setAck] = useState(false);
-  const ackId = useId();
-  useEffect(() => {
-    if (!open) setAck(false);
-  }, [open]);
-  const blocked = Boolean(acknowledge) && !ack;
+  if (!open) return null;
+
   return (
-    <Dialog
-      open={open}
-      onClose={busy ? () => undefined : onCancel}
-      title={title}
-      description={description}
-      icon={icon}
-      tone={tone}
-      footer={
-        <>
-          <button type="button" className="btn btn-secondary" onClick={onCancel} disabled={busy}>
-            {t("common.cancel")}
-          </button>
+    <div
+      id="lab-rules-modal"
+      className="cmd-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="lab-rules-title"
+    >
+      <div className="cmd-backdrop" onClick={onClose} />
+      <div className="info-modal">
+        <div className="info-modal-head">
+          <h2 id="lab-rules-title">{t("rules.title")}</h2>
           <button
             type="button"
-            className={`btn ${tone === "danger" ? "btn-danger" : "btn-primary"}`}
-            onClick={onConfirm}
-            disabled={blocked || busy}
-            aria-busy={busy}
+            className="btn-ghost btn-sm"
+            onClick={onClose}
+            aria-label={t("rules.closeAria")}
           >
-            {busy ? t("common.working") : confirmLabel}
+            {t("common.close")}
           </button>
-        </>
-      }
-    >
-      {children}
-      {acknowledge && (
-        <label className="ack" htmlFor={ackId}>
-          <input id={ackId} type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
-          <span>{acknowledge}</span>
-        </label>
-      )}
-    </Dialog>
+        </div>
+        <div className="info-modal-body">
+          <ul className="rules-list">
+            <li>
+              <strong>{t("rules.item1Title")}</strong> {t("rules.item1Body")}
+            </li>
+            <li>
+              <strong>{t("rules.item2Title")}</strong> {t("rules.item2Body")}
+            </li>
+            <li>
+              <strong>{t("rules.item3Title")}</strong> {t("rules.item3Body")}
+            </li>
+            <li>
+              <strong>{t("rules.item4Title")}</strong> {t("rules.item4Body")}
+            </li>
+          </ul>
+        </div>
+      </div>
+    </div>
   );
 }
 
-export function CsvPreviewDialog({
-  open,
-  onClose,
-  filename,
-  content,
-  downloadUrl,
-}: {
+interface MyBookingsModalProps {
   open: boolean;
   onClose: () => void;
-  filename: string;
-  content: string | null;
-  downloadUrl: string;
-}) {
-  const { t } = useLanguage();
-  const rows = (content ?? "").trim().split(/\r?\n/).filter(Boolean).map((line) => line.split(","));
-  const [head, ...body] = rows;
+  data: StateSnapshotResponse | null;
+  studentId: string;
+}
+
+const BOOKING_STATUS_KEYS: Record<string, TranslationKey> = {
+  ACTIVE: "bookings.status.ACTIVE",
+  CHECKED_IN: "bookings.status.CHECKED_IN",
+  COMPLETED: "bookings.status.COMPLETED",
+  CANCELLED_BY_STUDENT: "bookings.status.CANCELLED_BY_STUDENT",
+  CANCELLED_BY_SYSTEM: "bookings.status.CANCELLED_BY_SYSTEM",
+  RELEASED_NO_SHOW: "bookings.status.RELEASED_NO_SHOW",
+};
+
+const BOOKING_STATUS_TONES: Record<string, string> = {
+  ACTIVE: "is-info",
+  CHECKED_IN: "is-live",
+  COMPLETED: "is-done",
+  CANCELLED_BY_STUDENT: "is-muted",
+  CANCELLED_BY_SYSTEM: "is-warn",
+  RELEASED_NO_SHOW: "is-warn",
+};
+
+const MODAL_MONTHS_ES = [
+  "Ene", "Feb", "Mar", "Abr", "May", "Jun",
+  "Jul", "Ago", "Sep", "Oct", "Nov", "Dic",
+];
+const MODAL_MONTHS_EN = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+function formatBookingDate(iso: string, lang: "en" | "es"): string {
+  const parts = iso.split("-").map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return iso;
+  const [, m, d] = parts;
+  return lang === "es"
+    ? `${d} ${MODAL_MONTHS_ES[m - 1] || m}`
+    : `${MODAL_MONTHS_EN[m - 1] || m} ${d}`;
+}
+
+function formatBenchCode(code: string): string {
+  const match = code.match(/(\d+)$/);
+  return match ? match[1].padStart(2, "0") : code;
+}
+
+type BookingFilter = "all" | "active" | "past";
+
+export function MyBookingsModal({
+  open,
+  onClose,
+  data,
+  studentId,
+}: MyBookingsModalProps) {
+  const { lang, t } = useLanguage();
+  const [filter, setFilter] = useState<BookingFilter>("all");
+  if (!open) return null;
+
+  const allList = (data?.reservations || [])
+    .filter((r) => r.student_id === studentId)
+    .slice()
+    .reverse();
+
+  const activeList = allList.filter(
+    (r) => r.status === "ACTIVE" || r.status === "CHECKED_IN"
+  );
+  const pastList = allList.filter(
+    (r) => r.status !== "ACTIVE" && r.status !== "CHECKED_IN"
+  );
+
+  const visibleList =
+    filter === "active"
+      ? activeList
+      : filter === "past"
+      ? pastList
+      : allList;
+
+  const machineMap = new Map(
+    (data?.machines || []).map((m) => [m.machine_id, m])
+  );
+  const labMap = new Map((data?.labs || []).map((l) => [l.lab_id, l]));
+
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title={filename}
-      description={t("closure.csvDialogDesc")}
-      icon="file"
-      size="lg"
-      footer={
-        <>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
+    <div
+      id="my-bookings-modal"
+      className="cmd-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="my-bookings-title"
+    >
+      <div className="cmd-backdrop" onClick={onClose} />
+      <div className="info-modal bookings-log-modal">
+        <div className="info-modal-head">
+          <div className="bookings-log-title-wrap">
+            <h2 id="my-bookings-title">{t("bookings.title")}</h2>
+            <span className="notif-count-pill mono">{allList.length}</span>
+          </div>
+          <button
+            type="button"
+            className="btn-ghost btn-sm"
+            onClick={onClose}
+            aria-label={t("bookings.closeAria")}
+          >
             {t("common.close")}
           </button>
-          <a className="btn btn-primary" href={downloadUrl} download={filename}>
-            <Icon name="download" />
-            {t("closure.download")}
-          </a>
-        </>
-      }
-    >
-      {head ? (
-        <div className="table-wrap">
-          <table className="table table-compact mono">
-            <thead>
-              <tr>
-                {head.map((h) => (
-                  <th key={h} scope="col">
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {body.map((r, i) => (
-                <tr key={i}>
-                  {r.map((c, j) => (
-                    <td key={j}>{c}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
         </div>
-      ) : (
-        <p className="muted">{t("closure.csvUnavailable")}</p>
-      )}
-    </Dialog>
+
+        {allList.length > 0 && (
+          <div className="bookings-log-filters" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === "all"}
+              className={`bookings-filter-pill ${filter === "all" ? "is-active" : ""}`}
+              onClick={() => setFilter("all")}
+            >
+              {lang === "es" ? "Todas" : "All"} ({allList.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === "active"}
+              className={`bookings-filter-pill ${filter === "active" ? "is-active" : ""}`}
+              onClick={() => setFilter("active")}
+            >
+              {lang === "es" ? "Activas" : "Active"} ({activeList.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === "past"}
+              className={`bookings-filter-pill ${filter === "past" ? "is-active" : ""}`}
+              onClick={() => setFilter("past")}
+            >
+              {lang === "es" ? "Historial" : "History"} ({pastList.length})
+            </button>
+          </div>
+        )}
+
+        <div className="info-modal-body bookings-log-body" id="my-bookings-body">
+          {!visibleList.length ? (
+            <div className="notif-empty">
+              <span className="notif-empty-icon" aria-hidden="true">
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <rect x="3" y="4" width="18" height="17" rx="2" />
+                  <path d="M8 2v4M16 2v4M3 10h18" />
+                </svg>
+              </span>
+              <p>{t("bookings.empty")}</p>
+            </div>
+          ) : (
+            <div className="booking-modal-list">
+              {visibleList.map((r) => {
+                const m = machineMap.get(r.machine_id);
+                const l = labMap.get(r.lab_id);
+                const statusKey = BOOKING_STATUS_KEYS[r.status];
+                const tone = BOOKING_STATUS_TONES[r.status] || "is-muted";
+                const benchNum = formatBenchCode(m ? m.code : r.machine_id);
+                const benchLabel =
+                  lang === "es" ? `Banco ${benchNum}` : `Bench ${benchNum}`;
+                const durLabel = `${Number(r.duration_hours)} h`;
+                return (
+                  <article key={r.reservation_id} className="booking-log-row">
+                    <span className={`booking-log-dot ${tone}`} aria-hidden="true" />
+                    <div className="booking-log-main">
+                      <div className="booking-log-top">
+                        <strong>{benchLabel}</strong>
+                        <span className="booking-log-lab">
+                          {l ? l.name : r.lab_id}
+                        </span>
+                      </div>
+                      <div className="booking-log-meta">
+                        <span>{formatBookingDate(r.day_date, lang)}</span>
+                        <span>·</span>
+                        <span className="mono">
+                          {r.start_time}–{r.end_time}
+                        </span>
+                        <span>·</span>
+                        <span>{durLabel}</span>
+                        <span>·</span>
+                        <span className="mono">{r.reservation_id}</span>
+                      </div>
+                    </div>
+                    <span className={`booking-status-tag ${tone}`}>
+                      {statusKey ? t(statusKey) : r.status}
+                    </span>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }

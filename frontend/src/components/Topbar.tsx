@@ -1,324 +1,626 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "../i18n/LanguageContext";
-import type { TranslationKey } from "../i18n/translations";
-import type { AdvanceClockRequest, RoleId, StateSnapshotResponse } from "../types/api";
-import { cleanName, formatDateLong, initials } from "../utils/format";
-import { localizeNotification, notificationsFor } from "../utils/notifications";
-import { Icon } from "./Icon";
-import { ConfirmDialog } from "./Modals";
+import type { RoleId, StateSnapshotResponse } from "../types/api";
+import {
+  getInitials,
+  getPersonasForRole,
+  ROLES,
+} from "../utils/format";
 
-export const ROLE_LABEL: Record<RoleId, TranslationKey> = {
-  student: "role.student",
-  assistant: "role.assistant",
-  coordinator: "role.coordinator",
-  support: "role.support",
-};
-
-type PopoverId = "clock" | "notif" | "session" | null;
+type OpenPopover = "notif" | "session" | null;
 
 interface TopbarProps {
   data: StateSnapshotResponse | null;
-  role: RoleId;
-  personaId: string;
-  personaName: string;
-  personaMeta: string;
+  activeRole: RoleId;
+  selectedPersonaId: string;
   theme: "light" | "dark";
   onToggleTheme: () => void;
-  onAdvanceClock: (body: AdvanceClockRequest) => Promise<void>;
-  onResetDemo: () => Promise<void>;
+  onOpenMyBookings: () => void;
+  onOpenLabRules: () => void;
   onLogout: () => void;
 }
 
-function Popover({
-  id,
-  open,
-  label,
-  className,
-  children,
-}: {
-  id: string;
-  open: boolean;
-  label: string;
-  className?: string;
-  children: ReactNode;
-}) {
-  if (!open) return null;
-  return (
-    <div id={id} className={`popover ${className ?? ""}`} role="dialog" aria-label={label}>
-      {children}
-    </div>
+function getNotificationTone(subject: string): "success" | "warn" | "info" {
+  const s = subject.toLowerCase();
+  if (s.includes("confirmed") || s.includes("closed")) return "success";
+  if (s.includes("no-show") || s.includes("excess") || s.includes("released")) {
+    return "warn";
+  }
+  return "info";
+}
+
+function localizeNotificationSubject(subject: string, lang: "en" | "es"): string {
+  if (lang !== "es") return subject;
+  if (subject === "Machine Reservation Confirmed") {
+    return "Reserva de estación confirmada";
+  }
+  if (subject === "Reservation Released (No-Show)") {
+    return "Reserva liberada (inasistencia)";
+  }
+  if (subject === "New Shift Assigned") {
+    return "Nuevo turno asignado";
+  }
+  if (subject.startsWith("Unpaid Excess Hours Detected")) {
+    return subject.replace(
+      "Unpaid Excess Hours Detected",
+      "Horas excedentes sin pago"
+    );
+  }
+  if (subject.startsWith("Monthly Payroll Closed")) {
+    return subject.replace("Monthly Payroll Closed", "Planilla mensual cerrada");
+  }
+  return subject;
+}
+
+const NOTIF_MONTHS_ES = [
+  "Ene", "Feb", "Mar", "Abr", "May", "Jun",
+  "Jul", "Ago", "Sep", "Oct", "Nov", "Dic",
+];
+const NOTIF_MONTHS_EN = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+function formatNotifDate(isoDate: string, lang: "en" | "es"): string {
+  const parts = isoDate.split("-").map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDate;
+  const [, m, d] = parts;
+  if (lang === "es") {
+    return `${d} ${NOTIF_MONTHS_ES[m - 1] || m}`;
+  }
+  return `${NOTIF_MONTHS_EN[m - 1] || m} ${d}`;
+}
+
+function resolveLabLabel(
+  labId: string,
+  data: StateSnapshotResponse | null
+): string {
+  const lab = data?.labs?.find((l) => l.lab_id === labId);
+  return lab ? lab.name : labId;
+}
+
+function resolveRecipientLabel(
+  recipientId: string,
+  data: StateSnapshotResponse | null
+): string {
+  const student = data?.students?.find((s) => s.student_id === recipientId);
+  if (student) return student.full_name;
+  const assistant = data?.assistants?.find((a) => a.assistant_id === recipientId);
+  if (assistant) return assistant.full_name;
+  const coord = data?.coordinators?.find((c) => c.coordinator_id === recipientId);
+  if (coord) return coord.full_name;
+  return recipientId;
+}
+
+function formatBenchNumber(machineCode: string): string {
+  const match = machineCode.match(/(\d+)$/);
+  return match ? match[1].padStart(2, "0") : machineCode;
+}
+
+function formatNotificationBody(
+  body: string,
+  lang: "en" | "es",
+  data: StateSnapshotResponse | null
+): string {
+  // 1. Reservation confirmed:
+  // "Reservation RES-107 confirmed for machine C2-PC12 in lab LAB-C2 on 2026-12-10 08:00:00-10:00:00."
+  const resConfirmed = body.match(
+    /^Reservation\s+(\S+)\s+confirmed for machine\s+(\S+)\s+in lab\s+(\S+)\s+on\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})(?::\d{2})?-(\d{2}:\d{2})(?::\d{2})?\.?$/
   );
+  if (resConfirmed) {
+    const [, , machineCode, labId, isoDate, start, end] = resConfirmed;
+    const bench = formatBenchNumber(machineCode);
+    const labName = resolveLabLabel(labId, data);
+    const dateLabel = formatNotifDate(isoDate, lang);
+    return lang === "es"
+      ? `Banco ${bench} en ${labName} · ${dateLabel}, ${start}–${end}`
+      : `Bench ${bench} in ${labName} · ${dateLabel}, ${start}–${end}`;
+  }
+
+  // 2. Reservation released (no-show):
+  // "Reservation RES-101 was released after exceeding..."
+  const resReleased = body.match(/^Reservation\s+(\S+)\s+was released/i);
+  if (resReleased) {
+    const [, resId] = resReleased;
+    return lang === "es"
+      ? `Reserva ${resId} liberada (15 min sin check-in).`
+      : `Reservation ${resId} released (15-min no-show).`;
+  }
+
+  // 3. New shift assigned:
+  // "Assigned shift SH-112 in lab LAB-C1 on 2026-11-01 08:00:00-12:00:00..."
+  const shiftAssigned = body.match(
+    /^Assigned shift\s+(\S+)\s+in lab\s+(\S+)\s+on\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})(?::\d{2})?-(\d{2}:\d{2})(?::\d{2})?/
+  );
+  if (shiftAssigned) {
+    const [, , labId, isoDate, start, end] = shiftAssigned;
+    const labName = resolveLabLabel(labId, data);
+    const dateLabel = formatNotifDate(isoDate, lang);
+    return lang === "es"
+      ? `${labName} · ${dateLabel}, ${start}–${end}`
+      : `${labName} · ${dateLabel}, ${start}–${end}`;
+  }
+
+  // 4. Unpaid excess hours:
+  const excessMatch = body.match(/Total unpaid excess hours:\s*([\d.]+)h/i);
+  if (excessMatch) {
+    const [, hrs] = excessMatch;
+    return lang === "es"
+      ? `${hrs} h excedentes sin pago sobre el tope semanal.`
+      : `${hrs} h unpaid excess above weekly cap.`;
+  }
+
+  // 5. Monthly payroll closed:
+  const payrollMatch = body.match(
+    /^Closed\s+(\d{4}-\d{2})\s+with\s+(\d+)\s+assistant\(s\)/i
+  );
+  if (payrollMatch) {
+    const [, period, count] = payrollMatch;
+    return lang === "es"
+      ? `Período ${period} cerrado · ${count} asistente(s).`
+      : `Period ${period} closed · ${count} assistant(s).`;
+  }
+
+  return body.replace(/(\d{2}:\d{2}):00-(\d{2}:\d{2}):00/g, "$1–$2");
 }
 
 export function Topbar({
   data,
-  role,
-  personaId,
-  personaName,
-  personaMeta,
+  activeRole,
+  selectedPersonaId,
   theme,
   onToggleTheme,
-  onAdvanceClock,
-  onResetDemo,
+  onOpenMyBookings,
+  onOpenLabRules,
   onLogout,
 }: TopbarProps) {
   const { lang, toggleLang, t } = useLanguage();
-  const [open, setOpen] = useState<PopoverId>(null);
-  const [resetOpen, setResetOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [seenCount, setSeenCount] = useState(0);
-  const rootRef = useRef<HTMLElement | null>(null);
-  const triggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [openPopover, setOpenPopover] = useState<OpenPopover>(null);
+  const [liveNow, setLiveNow] = useState<Date>(() => new Date());
+  const topbarRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    if (!open) return;
-    const onDoc = (e: MouseEvent) => {
-      if (!(e.target as HTMLElement).closest(".popover-anchor")) setOpen(null);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        const trigger = triggerRefs.current[open];
-        setOpen(null);
-        trigger?.focus();
+    const id = window.setInterval(() => {
+      setLiveNow(new Date());
+    }, 15000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const handleDocClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && !target.closest(".popover-anchor")) {
+        setOpenPopover(null);
       }
     };
-    document.addEventListener("mousedown", onDoc);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDoc);
-      document.removeEventListener("keydown", onKey);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpenPopover(null);
+      }
     };
-  }, [open]);
+    document.addEventListener("click", handleDocClick);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("click", handleDocClick);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
 
-  const notifications = data ? notificationsFor(data, role, personaId) : [];
-  const unread = Math.max(0, notifications.length - seenCount);
-  useEffect(() => {
-    if (open === "notif") setSeenCount(notifications.length);
-  }, [open, notifications.length]);
+  const personas = getPersonasForRole(data, activeRole, t);
+  const activePersona =
+    personas.find((p) => p.id === selectedPersonaId) || personas[0] || null;
+  const avatarText = activePersona ? getInitials(activePersona.name) : "--";
+  const activeRoleOption = ROLES.find((r) => r.id === activeRole);
+  const displayName = activePersona
+    ? activePersona.name.replace(/\s*\([^)]*\)/g, "").trim()
+    : activeRoleOption
+    ? t(activeRoleOption.labelKey)
+    : t("topbar.sessionFallback");
 
-  const toggle = (id: Exclude<PopoverId, null>) => setOpen((prev) => (prev === id ? null : id));
+  const notifCount = data?.notifications.length ?? 0;
+  const weekdayShort = liveNow.toLocaleDateString(lang === "es" ? "es-CR" : "en-US", {
+    weekday: "short",
+  });
+  const weekdayFormatted =
+    weekdayShort.charAt(0).toUpperCase() + weekdayShort.slice(1).replace(/\.$/, "");
+  const timeFormatted = liveNow.toLocaleTimeString(lang === "es" ? "es-CR" : "en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+  const clockLabel = `${weekdayFormatted} ${timeFormatted}`;
+  const clockTitle = liveNow.toLocaleDateString(lang === "es" ? "es-CR" : "en-US", {
+    weekday: "long",
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  });
 
-  const clockTime = data?.clock_time ?? "--:--";
-  const clockDateLabel = data ? formatDateLong(data.clock_date, lang) : "";
-  const clockShort = data
-    ? new Intl.DateTimeFormat(lang === "es" ? "es-CR" : "en-US", {
-        weekday: "short",
-        day: "numeric",
-        month: "short",
-        timeZone: "UTC",
-      })
-        .format(new Date(`${data.clock_date}T00:00:00Z`))
-        .replace(/\./g, "")
-        .replace(/^./, (c) => c.toUpperCase())
-    : "";
-
-  const advance = async (body: AdvanceClockRequest) => {
-    setBusy(true);
-    try {
-      await onAdvanceClock(body);
-    } finally {
-      setBusy(false);
-    }
+  const toggle = (which: Exclude<OpenPopover, null>) => {
+    setOpenPopover((prev) => (prev === which ? null : which));
   };
 
   return (
-    <header className="topbar" ref={rootRef}>
+    <header className="topbar header-shell" ref={topbarRef}>
       <div className="topbar-inner">
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            SG
-          </span>
-          <span className="brand-text">
-            <span className="brand-name">SGLab</span>
-            <span className="brand-sub">{t("app.tagline")}</span>
-          </span>
-        </div>
-
-        <span className="role-chip">{t(ROLE_LABEL[role])}</span>
-
-        <nav className="topbar-actions" aria-label={t("topbar.utilityNav")}>
-          {/* System clock (the time every business rule uses) */}
-          <div className="popover-anchor">
-            <button
-              ref={(el) => {
-                triggerRefs.current.clock = el;
-              }}
-              type="button"
-              className="topbar-btn clock-btn"
-              aria-expanded={open === "clock"}
-              aria-controls="popover-clock"
-              aria-label={t("topbar.clockAria", { date: clockDateLabel, time: clockTime })}
-              onClick={() => toggle("clock")}
-            >
-              <Icon name="clock" size={16} />
-              <span className="clock-date">{clockShort}</span>
-              <span className="clock-time tabular">{clockTime}</span>
-            </button>
-            <Popover id="popover-clock" open={open === "clock"} label={t("topbar.clockTitle")} className="popover-clock">
-              <p className="popover-eyebrow">{t("topbar.clockTitle")}</p>
-              <p className="popover-big tabular">{clockTime}</p>
-              <p className="popover-text">
-                {clockDateLabel}
-                {data && ` · ${t("common.week", { week: data.clock_iso_week[1] })}`}
-              </p>
-              <p className="popover-note">{t("topbar.clockHelp")}</p>
-              <div className="popover-divider" />
-              <p className="popover-eyebrow">{t("topbar.demoTools")}</p>
-              <div className="btn-row">
-                <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => advance({ minutes: 15 })}>
-                  +15 min
-                </button>
-                <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => advance({ hours: 1 })}>
-                  +1 h
-                </button>
-                <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => advance({ days: 1 })}>
-                  {t("topbar.plusDay")}
-                </button>
-              </div>
+        <div className="topbar-left">
+          <div className="topbar-brand">
+            <span className="brand-wordmark">{t("topbar.brand")}</span>
+          </div>
+          <span className="topbar-sep" aria-hidden="true" />
+          <div className="topbar-nav-group">
+            {activeRole === "student" && (
               <button
                 type="button"
-                className="btn btn-ghost btn-sm btn-block"
-                onClick={() => {
-                  setOpen(null);
-                  setResetOpen(true);
-                }}
+                className="topbar-nav-link"
+                id="btn-my-bookings"
+                onClick={onOpenMyBookings}
               >
-                <Icon name="refresh" size={14} />
-                {t("topbar.resetDemo")}
+                {t("topbar.myBookings")}
               </button>
-            </Popover>
+            )}
+            <button
+              type="button"
+              className="topbar-nav-link"
+              id="btn-lab-rules"
+              onClick={onOpenLabRules}
+            >
+              {t("topbar.labRules")}
+            </button>
           </div>
+        </div>
+
+        <nav className="topbar-actions" aria-label={t("topbar.utilityNav")}>
+          {/* Live Real-Time Clock */}
+          <div
+            className="topbar-btn clock-pill mono"
+            id="btn-clock-popover"
+            title={clockTitle}
+            aria-label={clockTitle}
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <polyline points="12 6 12 12 16 14" />
+            </svg>
+            <span id="topbar-clock-label">{clockLabel}</span>
+          </div>
+
+          <span className="topbar-sep" aria-hidden="true" />
 
           <button
             type="button"
-            className="topbar-btn lang-btn"
+            className="topbar-btn topbar-ghost lang-toggle mono"
+            id="btn-lang-toggle"
+            aria-label={t("topbar.langToggleAria")}
+            title={t("topbar.langToggleTitle")}
             onClick={toggleLang}
-            aria-label={t("topbar.langAria")}
-            lang={lang === "es" ? "en" : "es"}
           >
-            <Icon name="globe" size={16} />
-            <span aria-hidden="true">{lang === "es" ? "EN" : "ES"}</span>
+            <span className={lang === "en" ? "lang-active" : "lang-inactive"}>
+              EN
+            </span>
+            <span className="lang-sep" aria-hidden="true">
+              /
+            </span>
+            <span className={lang === "es" ? "lang-active" : "lang-inactive"}>
+              ES
+            </span>
           </button>
 
           <button
             type="button"
-            className="topbar-btn icon-only"
+            className="topbar-icon-btn topbar-ghost"
+            id="btn-theme-toggle"
+            aria-label={
+              theme === "dark"
+                ? t("topbar.switchToLight")
+                : t("topbar.switchToDark")
+            }
             onClick={onToggleTheme}
-            aria-label={theme === "dark" ? t("topbar.lightMode") : t("topbar.darkMode")}
-            title={theme === "dark" ? t("topbar.lightMode") : t("topbar.darkMode")}
           >
-            <Icon name={theme === "dark" ? "sun" : "moon"} size={16} />
+            <svg
+              className="icon-sun"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2" />
+              <path d="M12 20v2" />
+              <path d="m4.93 4.93 1.41 1.41" />
+              <path d="m17.66 17.66 1.41 1.41" />
+              <path d="M2 12h2" />
+              <path d="M20 12h2" />
+              <path d="m6.34 17.66-1.41 1.41" />
+              <path d="m19.07 4.93-1.41 1.41" />
+            </svg>
+            <svg
+              className="icon-moon"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+            </svg>
           </button>
 
+          {/* Notifications Drawer */}
           <div className="popover-anchor">
             <button
-              ref={(el) => {
-                triggerRefs.current.notif = el;
-              }}
               type="button"
-              className="topbar-btn icon-only"
-              aria-expanded={open === "notif"}
-              aria-controls="popover-notif"
-              aria-label={
-                unread > 0 ? t("topbar.notificationsUnread", { count: unread }) : t("topbar.notifications")
-              }
-              onClick={() => toggle("notif")}
+              className="topbar-icon-btn topbar-ghost"
+              id="btn-notif-toggle"
+              aria-haspopup="dialog"
+              aria-expanded={openPopover === "notif"}
+              aria-controls="notif-drawer"
+              aria-label={t("topbar.notifications")}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggle("notif");
+              }}
             >
-              <Icon name="bell" size={16} />
-              {unread > 0 && (
-                <span className="notif-dot" aria-hidden="true">
-                  {unread > 9 ? "9+" : unread}
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+              </svg>
+              {notifCount > 0 && (
+                <span className="notif-badge" id="notif-count">
+                  {notifCount}
                 </span>
               )}
             </button>
-            <Popover id="popover-notif" open={open === "notif"} label={t("topbar.notifications")} className="popover-notif">
-              <div className="popover-head">
-                <p className="popover-title">{t("topbar.notifications")}</p>
-                <span className="muted small">{t("topbar.notifScope")}</span>
-              </div>
-              {notifications.length === 0 ? (
-                <div className="notif-empty">
-                  <Icon name="bell" size={18} />
-                  <p>{t("topbar.noNotifications")}</p>
+
+            {openPopover === "notif" && (
+              <div
+                className="popover-panel popover-drawer notif-popover"
+                id="notif-drawer"
+                role="dialog"
+                aria-label={t("topbar.systemNotifications")}
+              >
+                <div className="popover-header notif-popover-header">
+                  <span className="popover-title">
+                    {t("topbar.notifications")}
+                  </span>
+                  <span className="notif-count-pill mono" id="notif-drawer-count">
+                    {notifCount}
+                  </span>
                 </div>
-              ) : (
-                <ul className="notif-list">
-                  {notifications.slice(0, 20).map((n) => {
-                    const item = data ? localizeNotification(n, data, lang, t) : null;
-                    if (!item) return null;
-                    return (
-                      <li key={item.id} className={`notif notif-${item.tone}`}>
-                        <span className="notif-mark" aria-hidden="true" />
-                        <div>
-                          <p className="notif-title">{item.title}</p>
-                          <p className="notif-body">{item.body}</p>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </Popover>
+                <div className="notif-list" id="notif-list">
+                  {notifCount === 0 ? (
+                    <div className="notif-empty">
+                      <span className="notif-empty-icon" aria-hidden="true">
+                        <svg
+                          width="20"
+                          height="20"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.8"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                          <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                        </svg>
+                      </span>
+                      <p>{t("topbar.noNotifications")}</p>
+                    </div>
+                  ) : (
+                    [...(data?.notifications || [])].reverse().map((n) => {
+                      const tone = getNotificationTone(n.subject);
+                      return (
+                        <article key={n.index} className="notif-entry">
+                          <span
+                            className={`notif-icon is-${tone}`}
+                            aria-hidden="true"
+                          >
+                            {tone === "success" ? (
+                              <svg
+                                width="14"
+                                height="14"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2.4"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              >
+                                <polyline points="20 6 9 17 4 12" />
+                              </svg>
+                            ) : tone === "warn" ? (
+                              <svg
+                                width="14"
+                                height="14"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2.2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              >
+                                <circle cx="12" cy="12" r="10" />
+                                <line x1="12" y1="8" x2="12" y2="12" />
+                                <line x1="12" y1="16" x2="12.01" y2="16" />
+                              </svg>
+                            ) : (
+                              <svg
+                                width="14"
+                                height="14"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2.1"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              >
+                                <rect
+                                  x="3"
+                                  y="4"
+                                  width="18"
+                                  height="18"
+                                  rx="2"
+                                  ry="2"
+                                />
+                                <line x1="16" y1="2" x2="16" y2="6" />
+                                <line x1="8" y1="2" x2="8" y2="6" />
+                                <line x1="3" y1="10" x2="21" y2="10" />
+                              </svg>
+                            )}
+                          </span>
+                          <div className="notif-entry-content">
+                            <div className="notif-entry-head">
+                              <span className="notif-entry-title">
+                                {localizeNotificationSubject(n.subject, lang)}
+                              </span>
+                              <span className="notif-entry-meta">
+                                {resolveRecipientLabel(n.recipient_id, data)}
+                              </span>
+                            </div>
+                            <p className="notif-entry-body">
+                              {formatNotificationBody(n.body, lang, data)}
+                            </p>
+                          </div>
+                        </article>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
+          <span className="topbar-sep" aria-hidden="true" />
+
+          {/* Session & Role Switcher */}
           <div className="popover-anchor">
             <button
-              ref={(el) => {
-                triggerRefs.current.session = el;
-              }}
               type="button"
-              className="topbar-btn session-btn"
-              aria-expanded={open === "session"}
-              aria-controls="popover-session"
-              aria-label={t("topbar.sessionAria", { name: cleanName(personaName) })}
-              onClick={() => toggle("session")}
+              className="topbar-btn session-chip"
+              id="btn-session-popover"
+              aria-haspopup="dialog"
+              aria-expanded={openPopover === "session"}
+              aria-controls="session-popover"
+              aria-label={t("topbar.sessionAria")}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggle("session");
+              }}
             >
-              <span className="avatar" aria-hidden="true">
-                {initials(personaName)}
+              <span
+                className="session-avatar mono"
+                id="session-avatar"
+                aria-hidden="true"
+              >
+                {avatarText}
               </span>
-              <span className="session-name">{cleanName(personaName)}</span>
-              <Icon name="chevronDown" size={14} className="session-chevron" />
+              <span className="session-name" id="session-name">
+                {displayName}
+              </span>
+              <svg
+                className="session-chevron"
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
             </button>
-            <Popover id="popover-session" open={open === "session"} label={t("topbar.session")} className="popover-session">
-              <div className="session-card">
-                <span className="avatar avatar-lg" aria-hidden="true">
-                  {initials(personaName)}
-                </span>
-                <div>
-                  <p className="popover-title">{cleanName(personaName)}</p>
-                  <p className="muted small">{t(ROLE_LABEL[role])}</p>
-                  <p className="muted small mono">{personaMeta}</p>
+
+            {openPopover === "session" && (
+              <div
+                className="popover-panel session-popover"
+                id="session-popover"
+                role="dialog"
+                aria-label={t("topbar.sessionAria")}
+              >
+                <div className="popover-header">
+                  <div>
+                    <div className="popover-title">{displayName}</div>
+                    <div className="popover-meta mono">
+                      {activePersona?.meta
+                        ? `${activePersona.meta}${activeRoleOption ? ` · ${t(activeRoleOption.labelKey)}` : ""}`
+                        : activeRoleOption
+                          ? t(activeRoleOption.labelKey)
+                          : ""}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="popover-section">
+                  <button
+                    type="button"
+                    id="btn-sign-out"
+                    className="session-option session-signout"
+                    onClick={() => {
+                      setOpenPopover(null);
+                      onLogout();
+                    }}
+                  >
+                    <span className="session-option-main">
+                      <span className="session-option-name">
+                        {t("topbar.signOut")}
+                      </span>
+                    </span>
+                    <span className="session-option-check" aria-hidden="true">
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                        <polyline points="16 17 21 12 16 7" />
+                        <line x1="21" y1="12" x2="9" y2="12" />
+                      </svg>
+                    </span>
+                  </button>
                 </div>
               </div>
-              <div className="popover-divider" />
-              <button type="button" className="btn btn-secondary btn-block" onClick={onLogout}>
-                <Icon name="logout" size={16} />
-                {t("topbar.signOut")}
-              </button>
-            </Popover>
+            )}
           </div>
         </nav>
       </div>
-
-      <ConfirmDialog
-        open={resetOpen}
-        tone="warning"
-        icon="refresh"
-        title={t("topbar.resetTitle")}
-        description={t("topbar.resetBody")}
-        confirmLabel={t("topbar.resetConfirm")}
-        busy={busy}
-        onCancel={() => setResetOpen(false)}
-        onConfirm={async () => {
-          setBusy(true);
-          try {
-            await onResetDemo();
-          } finally {
-            setBusy(false);
-            setResetOpen(false);
-          }
-        }}
-      />
     </header>
   );
 }

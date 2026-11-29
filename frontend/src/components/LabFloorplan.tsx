@@ -1,6 +1,4 @@
 import type { ReactNode } from "react";
-import { Icon, type IconName } from "./Icon";
-import { stationNumber } from "../utils/format";
 import type { MachineDTO } from "../types/api";
 import { useLanguage } from "../i18n/LanguageContext";
 
@@ -8,27 +6,14 @@ export type MonitorEdge = "left" | "right" | "top" | "bottom";
 
 interface LabFloorplanProps {
   labId: string;
-  /** Accessible name of the plan, e.g. "Plano de Laboratorio 1". */
-  label?: string;
   machines: MachineDTO[];
   renderTile: (machine: MachineDTO, monitor: MonitorEdge) => ReactNode;
   stageId?: string;
   emptyMessage?: string;
 }
 
-/**
- * Surveyed layouts, keyed by lab id; if ids change, the machine count picks
- * the layout so the plan keeps working.
- */
-function layoutFor(labId: string, count: number): "azul" | "tables" | "tm" | "generic" {
-  if (labId === "LAB-C2") return "azul";
-  if (labId === "LAB-C1" || labId === "LAB-SJ1") return "tables";
-  if (labId === "LAB-SJ2") return "tm";
-  if (count === 20) return "azul";
-  if (count === 32) return "tm";
-  if (count % 6 === 0) return "tables";
-  return "generic";
-}
+const BENCH_COLUMNS_LEFT = ["A", "B", "C", "D"];
+const BENCH_COLUMNS_RIGHT = ["E", "F", "G", "H"];
 
 export function LabFloorplan({
   labId,
@@ -36,20 +21,19 @@ export function LabFloorplan({
   renderTile,
   stageId = "floorplan-stage",
   emptyMessage,
-  label,
 }: LabFloorplanProps) {
   const { t } = useLanguage();
 
   if (!machines.length) {
     return (
-      <p className="muted fp-empty">{emptyMessage ?? t("fp.noMachines")}</p>
+      <div className="ops-empty">
+        <p>{emptyMessage ?? t("student.noMachines")}</p>
+      </div>
     );
   }
 
-  const layout = layoutFor(labId, machines.length);
-
-  if (layout === "azul") {
-    // LAB-C2 (20 stations): wall benches, two islands, entrance on the right wall.
+  if (labId === "LAB-C2") {
+    // B3 - Lab Azul (20 equipos):
     // Strict 3-column architectural layout + right-wall Entry doorway
     const leftWall = machines.slice(0, 5);
     const topWall = machines.slice(5, 8);
@@ -62,11 +46,9 @@ export function LabFloorplan({
       <div
         className="floorplan-stage floorplan-b3 floorplan-azul-clean"
         id={stageId}
-        role="group"
-        aria-label={label}
       >
         <div className="azul-room-grid">
-          <div className="azul-entry-door" aria-hidden="true">
+          <div className="azul-entry-door" aria-label={t("student.entryGate")}>
             <span className="azul-entry-label">
               <svg
                 width="13"
@@ -82,7 +64,7 @@ export function LabFloorplan({
                 <line x1="19" y1="12" x2="5" y2="12" />
                 <polyline points="12 19 5 12 12 5" />
               </svg>
-              <span>{t("fp.entry")}</span>
+              <span>{t("student.entryGate")}</span>
             </span>
             <svg
               className="azul-door-swing"
@@ -113,22 +95,21 @@ export function LabFloorplan({
             </svg>
           </div>
 
-          <div role="group" className="azul-wall-col" aria-label={t("fp.leftWall")}>
+          <section className="azul-wall-col" aria-label={t("student.leftWall")}>
             <div className="azul-wall-bench">
               <div className="azul-wall-stack">
                 {leftWall.map((m) => renderTile(m, "left"))}
               </div>
             </div>
             <span className="azul-wall-label-v" aria-hidden="true">
-              {t("fp.leftWall")}
+              {t("student.leftWall")}
             </span>
-          </div>
+          </section>
 
           <div className="azul-center-col">
-            <div
-                role="group"
+            <section
               className="azul-top-wall-section"
-              aria-label={t("fp.topWall")}
+              aria-label={t("student.topWall")}
             >
               <div className="azul-top-bench">
                 <div className="table-3-row">
@@ -137,23 +118,22 @@ export function LabFloorplan({
               </div>
               <div className="azul-top-label" aria-hidden="true">
                 <span className="hairline-rule" />
-                <span>{t("fp.topWall")}</span>
+                <span>{t("student.topWall")}</span>
                 <span className="hairline-rule" />
               </div>
-            </div>
+            </section>
             <div
               className="azul-walkway-zone"
-              aria-hidden="true"
+              aria-label={t("student.mainWalkway")}
             >
-              <span>{t("fp.walkway")}</span>
+              <span>{t("student.mainWalkway")}</span>
             </div>
           </div>
 
           <div className="azul-tables-col">
-            <div
-                role="group"
+            <section
               className="double-table-h"
-              aria-label={t("fp.table", { n: 1 })}
+              aria-label={t("student.tableLabel", { n: 1 })}
             >
               <div className="table-3-row">
                 {table1Top.map((m) => renderTile(m, "bottom"))}
@@ -161,19 +141,18 @@ export function LabFloorplan({
               <div className="table-spine-h" aria-hidden="true">
                 <span className="spine-pin" />
                 <span className="hairline-label">
-                  {t("fp.table", { n: 1 })}
+                  {t("student.tableLabel", { n: 1 })}
                 </span>
                 <span className="spine-pin" />
               </div>
               <div className="table-3-row">
                 {table1Bottom.map((m) => renderTile(m, "top"))}
               </div>
-            </div>
+            </section>
 
-            <div
-                role="group"
+            <section
               className="double-table-h"
-              aria-label={t("fp.table", { n: 2 })}
+              aria-label={t("student.tableLabel", { n: 2 })}
             >
               <div className="table-3-row">
                 {table2Top.map((m) => renderTile(m, "bottom"))}
@@ -181,22 +160,22 @@ export function LabFloorplan({
               <div className="table-spine-h" aria-hidden="true">
                 <span className="spine-pin" />
                 <span className="hairline-label">
-                  {t("fp.table", { n: 2 })}
+                  {t("student.tableLabel", { n: 2 })}
                 </span>
                 <span className="spine-pin" />
               </div>
               <div className="table-3-row">
                 {table2Bottom.map((m) => renderTile(m, "top"))}
               </div>
-            </div>
+            </section>
           </div>
         </div>
       </div>
     );
   }
 
-  if (layout === "tables") {
-    // LAB-C1 (24 stations, 4 tables) and LAB-SJ1 (18 stations, 3 tables).
+  if (labId === "LAB-C1" || labId === "LAB-SJ1") {
+    // B3 - Lab Rojo (24 equipos, 4 mesas) & Campus San Carlos (18 equipos, 3 mesas)
     const tableCount = Math.ceil(machines.length / 6);
     const tables = Array.from({ length: tableCount }, (_, idx) => {
       const base = idx * 6;
@@ -211,11 +190,9 @@ export function LabFloorplan({
       <div
         className="floorplan-stage floorplan-b3 floorplan-rojo-clean"
         id={stageId}
-        role="group"
-        aria-label={label}
       >
         <div className="rojo-room-shell">
-          <div className="rojo-entry-door" aria-hidden="true">
+          <div className="rojo-entry-door" aria-label={t("student.entryGate")}>
             <svg
               className="rojo-door-swing"
               width="48"
@@ -244,7 +221,7 @@ export function LabFloorplan({
               />
             </svg>
             <span className="rojo-entry-label">
-              <span>{t("fp.entry")}</span>
+              <span>{t("student.entryGate")}</span>
               <svg
                 width="13"
                 height="13"
@@ -264,11 +241,10 @@ export function LabFloorplan({
 
           <div className="rojo-room-grid">
             {tables.map((tbl) => (
-              <div
-                role="group"
+              <section
                 key={tbl.num}
                 className="double-table-v"
-                aria-label={t("fp.table", { n: tbl.num })}
+                aria-label={t("student.tableLabel", { n: tbl.num })}
               >
                 <div className="table-3-col">
                   {tbl.left.map((m) => renderTile(m, "right"))}
@@ -276,14 +252,14 @@ export function LabFloorplan({
                 <div className="table-hairline-v" aria-hidden="true">
                   <span className="hairline-rule-v" />
                   <span className="hairline-label-v">
-                    {t("fp.table", { n: tbl.num })}
+                    {t("student.tableLabel", { n: tbl.num })}
                   </span>
                   <span className="hairline-rule-v" />
                 </div>
                 <div className="table-3-col">
                   {tbl.right.map((m) => renderTile(m, "left"))}
                 </div>
-              </div>
+              </section>
             ))}
           </div>
         </div>
@@ -291,8 +267,8 @@ export function LabFloorplan({
     );
   }
 
-  if (layout === "tm") {
-    // LAB-SJ2 (32 stations): single-sided classroom facing the whiteboard.
+  if (labId === "LAB-SJ2") {
+    // B3 - Tierra Media (32 equipos): Single-sided classroom facing right whiteboard
     const t1 = machines.slice(0, 7);
     const t2 = machines.slice(7, 15);
     const t3 = machines.slice(15, 23);
@@ -304,11 +280,9 @@ export function LabFloorplan({
       <div
         className="floorplan-stage floorplan-b3 floorplan-tm floorplan-tm-clean"
         id={stageId}
-        role="group"
-        aria-label={label}
       >
         <div className="tm-room-shell">
-          <div className="tm-entry-door" aria-hidden="true">
+          <div className="tm-entry-door" aria-label={t("student.entryGate")}>
             <span className="tm-entry-label">
               <svg
                 width="13"
@@ -324,7 +298,7 @@ export function LabFloorplan({
                 <line x1="12" y1="19" x2="12" y2="5" />
                 <polyline points="5 12 12 5 19 12" />
               </svg>
-              <span>{t("fp.entry")}</span>
+              <span>{t("student.entryGate")}</span>
             </span>
             <svg
               className="tm-door-swing"
@@ -363,11 +337,10 @@ export function LabFloorplan({
                   { num: 2, items: t2, hasEmptySlot: false },
                   { num: 3, items: t3, hasEmptySlot: false },
                 ].map((tbl) => (
-                  <div
-                role="group"
+                  <section
                     key={tbl.num}
                     className="single-table-v"
-                    aria-label={t("fp.table", { n: tbl.num })}
+                    aria-label={t("student.tableLabel", { n: tbl.num })}
                   >
                     <div className="table-8-col">
                       {tbl.items.map((m) => renderTile(m, "right"))}
@@ -378,11 +351,11 @@ export function LabFloorplan({
                     <div className="table-hairline-v" aria-hidden="true">
                       <span className="hairline-rule-v" />
                       <span className="hairline-label-v">
-                        {t("fp.table", { n: tbl.num })}
+                        {t("student.tableLabel", { n: tbl.num })}
                       </span>
                       <span className="hairline-rule-v" />
                     </div>
-                  </div>
+                  </section>
                 ))}
               </div>
 
@@ -392,11 +365,10 @@ export function LabFloorplan({
                   { num: 5, items: b2 },
                   { num: 6, items: b3 },
                 ].map((tbl) => (
-                  <div
-                role="group"
+                  <section
                     key={tbl.num}
                     className="single-table-v"
-                    aria-label={t("fp.table", { n: tbl.num })}
+                    aria-label={t("student.tableLabel", { n: tbl.num })}
                   >
                     <div className="table-3-col">
                       {tbl.items.map((m) => renderTile(m, "right"))}
@@ -404,17 +376,17 @@ export function LabFloorplan({
                     <div className="table-hairline-v" aria-hidden="true">
                       <span className="hairline-rule-v" />
                       <span className="hairline-label-v">
-                        {t("fp.table", { n: tbl.num })}
+                        {t("student.tableLabel", { n: tbl.num })}
                       </span>
                       <span className="hairline-rule-v" />
                     </div>
-                  </div>
+                  </section>
                 ))}
               </div>
             </div>
 
             <div className="tm-whiteboard" aria-hidden="true">
-              <span>{t("fp.whiteboard")}</span>
+              <span>{t("student.whiteboard")}</span>
             </div>
           </div>
         </div>
@@ -422,80 +394,56 @@ export function LabFloorplan({
     );
   }
 
-  // Generic layout for labs without a surveyed plan.
+  // Fallback generic grid
+  const totalRows = Math.max(1, Math.ceil(machines.length / 8));
   return (
-    <div className="floorplan-stage fp-generic" id={stageId} role="group" aria-label={label}>
-      <div className="fp-generic-entry" aria-hidden="true">
-        {t("fp.entry")}
+    <div className="floorplan-stage floorplan-b3" id={stageId}>
+      <div className="floorplan-front-bar">
+        <span>{t("student.entranceBar")}</span>
       </div>
-      <div className="fp-generic-grid">{machines.map((m) => renderTile(m, "top"))}</div>
+      <div className="bench-area">
+        <div className="bench-col-headers" aria-hidden="true">
+          <span className="row-num-spacer" />
+          <div className="bench-cluster-labels">
+            {BENCH_COLUMNS_LEFT.map((col) => (
+              <span key={col}>{col}</span>
+            ))}
+          </div>
+          <div className="bench-aisle-label">{t("student.aisle")}</div>
+          <div className="bench-cluster-labels">
+            {BENCH_COLUMNS_RIGHT.map((col) => (
+              <span key={col}>{col}</span>
+            ))}
+          </div>
+          <span className="row-num-spacer" />
+        </div>
+        <div className="bench-grid">
+          {Array.from({ length: totalRows }).map((_, r) => {
+            const rowNum = r + 1;
+            const rowSlice = machines.slice(r * 8, r * 8 + 8);
+            const rightHasMachines = rowSlice.slice(4, 8).some(Boolean);
+            return (
+              <div key={rowNum} className="bench-row" role="group">
+                <span className="row-num" aria-hidden="true">
+                  {rowNum}
+                </span>
+                <div className="bench-cluster">
+                  {rowSlice.slice(0, 4).map((m) => renderTile(m, "top"))}
+                </div>
+                <div className="bench-aisle" aria-hidden="true" />
+                {rightHasMachines && (
+                  <div className="bench-cluster">
+                    {rowSlice.slice(4, 8).map((m) => renderTile(m, "top"))}
+                  </div>
+                )}
+                <span className="row-num" aria-hidden="true">
+                  {rowNum}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
-  );
-}
-
-/* ------------------------------------------------------------------------ */
-
-export type StationState = "available" | "selected" | "busy" | "oos" | "mine" | "inuse";
-
-const STATE_ICON: Partial<Record<StationState, IconName>> = {
-  selected: "check",
-  busy: "lock",
-  oos: "wrench",
-  mine: "user",
-  inuse: "user",
-};
-
-/**
- * One workstation on the plan. State is conveyed by colour, an icon AND the
- * accessible name (WCAG 1.4.1). The monitor bar shows which way the seat faces.
- */
-export function StationTile({
-  machine,
-  state,
-  monitor,
-  label,
-  onClick,
-  disabled,
-  pressed,
-}: {
-  machine: MachineDTO;
-  state: StationState;
-  monitor: MonitorEdge;
-  label: string;
-  onClick?: () => void;
-  disabled?: boolean;
-  pressed?: boolean;
-}) {
-  const icon = STATE_ICON[state];
-  return (
-    <button
-      key={machine.machine_id}
-      type="button"
-      className={`station station-${state} monitor-${monitor}`}
-      onClick={onClick}
-      disabled={disabled}
-      aria-pressed={pressed}
-      aria-label={label}
-      title={label}
-    >
-      <span className="station-num">{stationNumber(machine.code)}</span>
-      {icon && <Icon name={icon} size={12} strokeWidth={2.6} className="station-icon" />}
-      <span className="station-monitor" aria-hidden="true" />
-    </button>
-  );
-}
-
-export function FloorplanLegend({ items, label }: { items: { state: StationState; text: string }[]; label: string }) {
-  return (
-    <ul className="fp-legend" aria-label={label}>
-      {items.map((it) => (
-        <li key={it.state}>
-          <span className={`station station-${it.state} station-swatch`} aria-hidden="true">
-            {STATE_ICON[it.state] && <Icon name={STATE_ICON[it.state]!} size={10} strokeWidth={2.8} className="station-icon" />}
-          </span>
-          {it.text}
-        </li>
-      ))}
-    </ul>
   );
 }

@@ -1,152 +1,155 @@
-import type { Language } from "../i18n/translations";
+import {
+  SHORT_WEEKDAYS_SUNDAY_FIRST,
+  type Language,
+  type TranslateFn,
+  type TranslationKey,
+} from "../i18n/translations";
+import type { RoleId, StateSnapshotResponse } from "../types/api";
 
-const LOCALE: Record<Language, string> = { es: "es-CR", en: "en-US" };
-
-function utcDate(iso: string): Date {
-  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d));
+export interface RoleOption {
+  id: RoleId;
+  labelKey: TranslationKey;
 }
 
-function capitalize(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
+export const ROLES: RoleOption[] = [
+  { id: "student", labelKey: "role.student" },
+  { id: "assistant", labelKey: "role.assistant" },
+  { id: "coordinator", labelKey: "role.coordinator" },
+  { id: "support", labelKey: "role.support" },
+];
 
-/** "lun 2 nov" / "Mon, Nov 2" */
-export function formatDateShort(iso: string, lang: Language): string {
-  const text = new Intl.DateTimeFormat(LOCALE[lang], {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-  }).format(utcDate(iso));
-  return capitalize(text.replace(/\./g, ""));
-}
-
-/** "lunes 2 de noviembre de 2026" / "Monday, November 2, 2026" */
-export function formatDateLong(iso: string, lang: Language): string {
-  const text = new Intl.DateTimeFormat(LOCALE[lang], {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(utcDate(iso));
-  return capitalize(text);
-}
-
-/** "2 nov 2026" */
-export function formatDateMedium(iso: string, lang: Language): string {
-  return new Intl.DateTimeFormat(LOCALE[lang], {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  })
-    .format(utcDate(iso))
-    .replace(/\./g, "");
-}
-
-export function formatWeekdayShort(iso: string, lang: Language): string {
-  return capitalize(
-    new Intl.DateTimeFormat(LOCALE[lang], { weekday: "short", timeZone: "UTC" })
-      .format(utcDate(iso))
-      .replace(/\./g, "")
-  );
-}
-
-export function formatDayOfMonth(iso: string): string {
-  return String(Number(iso.slice(8, 10)));
-}
-
-/** "octubre de 2026" / "October 2026" */
-export function formatMonth(year: number, month: number, lang: Language, midSentence = false): string {
-  const text = new Intl.DateTimeFormat(LOCALE[lang], { month: "long", year: "numeric", timeZone: "UTC" }).format(
-    new Date(Date.UTC(year, month - 1, 1))
-  );
-  // Spanish month names are lowercase inside a sentence ("Cerrar octubre de 2026").
-  if (midSentence) return text;
-  return capitalize(
-    new Intl.DateTimeFormat(LOCALE[lang], { month: "long", year: "numeric", timeZone: "UTC" }).format(
-      new Date(Date.UTC(year, month - 1, 1))
-    )
-  );
-}
-
-/** "2 nov 2026, 08:30" from "2026-11-02T08:30" */
-export function formatDateTime(value: string, lang: Language): string {
-  const [date, time = ""] = value.split("T");
-  return `${formatDateMedium(date, lang)}, ${time.slice(0, 5)}`;
-}
-
-export function formatHours(value: number, lang: Language): string {
-  const num = new Intl.NumberFormat(LOCALE[lang], { maximumFractionDigits: 2 }).format(value);
-  return `${num} h`;
-}
-
-export function formatNumber(value: number, lang: Language, digits = 0): string {
-  return new Intl.NumberFormat(LOCALE[lang], {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  }).format(value);
-}
-
-export function formatMoney(value: number, currency: string, lang: Language): string {
-  try {
-    return new Intl.NumberFormat(LOCALE[lang], {
-      style: "currency",
-      currency,
-      currencyDisplay: "narrowSymbol",
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 2,
-    }).format(value);
-  } catch {
-    return `${currency} ${formatNumber(value, lang, 2)}`;
+export function getShortWeekdayFromIso(
+  isoDateStr: string | null | undefined,
+  lang: Language,
+  fallback = ""
+): string {
+  if (typeof isoDateStr !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(isoDateStr)) {
+    return fallback;
   }
+  const [y, m, d] = isoDateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (Number.isNaN(dt.getTime())) return fallback;
+  return SHORT_WEEKDAYS_SUNDAY_FIRST[lang][dt.getUTCDay()] || fallback;
 }
 
-/** Duration in minutes -> "1 h 30 min" / "45 min" / "2 h". */
-export function formatDuration(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = Math.round(minutes % 60);
-  if (h && m) return `${h} h ${m} min`;
-  if (h) return `${h} h`;
-  return `${m} min`;
+export const DEFAULT_PERSONA_BY_ROLE: Record<RoleId, string> = {
+  student: "202401001",
+  assistant: "A-01",
+  coordinator: "C-C1",
+  support: "C-SUP",
+};
+
+export interface PersonaOption {
+  id: string;
+  name: string;
+  meta: string;
 }
 
-export function formatTimeRange(start: string, end: string): string {
-  return `${start.slice(0, 5)}–${end.slice(0, 5)}`;
+export function formatCRC(amount: number | string | null | undefined): string {
+  const num = Number(amount || 0);
+  return (
+    "₡" +
+    num.toLocaleString("es-CR", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })
+  );
 }
 
-/** Removes demo annotations in parentheses, e.g. "(Inactivo)", from person names. */
-export function cleanName(fullName: string | null | undefined): string {
-  return String(fullName ?? "")
-    .replace(/\s*\([^)]*\)/g, "")
+export function getInitials(fullName: string | null | undefined): string {
+  const cleaned = String(fullName || "")
+    .replace(/\([^)]*\)/g, "")
     .trim();
-}
-
-export function shortName(fullName: string | null | undefined): string {
-  const parts = cleanName(fullName).split(/\s+/).filter(Boolean);
-  if (parts.length <= 1) return parts[0] ?? "";
-  return `${parts[0]} ${parts[1].charAt(0)}.`;
-}
-
-export function initials(fullName: string | null | undefined): string {
-  const parts = cleanName(fullName).split(/\s+/).filter(Boolean);
-  if (!parts.length) return "–";
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (!parts.length) return "--";
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
 
-/** Station number shown on the floorplan: "C1-PC04" -> "04". */
-export function stationNumber(code: string): string {
-  const match = code.match(/(\d+)$/);
-  return match ? match[1].padStart(2, "0") : code;
-}
-
-export function normalize(value: string): string {
-  return value
+export function normalizeSearch(value: string | null | undefined): string {
+  return String(value ?? "")
     .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .trim();
+}
+
+export function getPersonasForRole(
+  data: StateSnapshotResponse | null,
+  role: RoleId,
+  t?: TranslateFn
+): PersonaOption[] {
+  if (!data) return [];
+  const inactiveText = t ? t("persona.inactive") : "Inactive";
+  const coordText = t ? t("persona.coordination") : "Coordination";
+  const supCoordText = t
+    ? t("persona.supportCoordination")
+    : "Support Coordination";
+
+  if (role === "student") {
+    return (data.students || []).map((s) => ({
+      id: s.student_id,
+      name: s.full_name,
+      meta: s.active ? s.student_id : `${s.student_id} · ${inactiveText}`,
+    }));
+  }
+  if (role === "assistant") {
+    return (data.assistants || []).map((a) => ({
+      id: a.assistant_id,
+      name: a.full_name,
+      meta: `${a.assistant_id} · Cat. ${a.category}${
+        a.status !== "ACTIVE" ? ` · ${inactiveText}` : ""
+      }`,
+    }));
+  }
+  if (role === "coordinator") {
+    const labCoords = (data.coordinators || []).filter(
+      (c) => c.role === "LAB_COORDINATOR"
+    );
+    const list = labCoords.length ? labCoords : data.coordinators || [];
+    return list.map((c) => {
+      const lab = (data.labs || []).find((l) => l.lab_id === c.assigned_lab_id);
+      return {
+        id: c.coordinator_id,
+        name: c.full_name,
+        meta: lab ? lab.name : c.assigned_lab_id || coordText,
+      };
+    });
+  }
+  if (role === "support") {
+    const supCoords = (data.coordinators || []).filter(
+      (c) => c.role === "SUPPORT_COORDINATOR"
+    );
+    const list = supCoords.length ? supCoords : data.coordinators || [];
+    return list.map((c) => ({
+      id: c.coordinator_id,
+      name: c.full_name,
+      meta: supCoordText,
+    }));
+  }
+  return [];
+}
+
+export function resolveSelectedPersonaId(
+  data: StateSnapshotResponse | null,
+  role: RoleId,
+  selectedByRole: Record<RoleId, string>
+): string {
+  const fallbackDefault = DEFAULT_PERSONA_BY_ROLE[role];
+  if (!data) {
+    return selectedByRole[role] || fallbackDefault;
+  }
+  const personas = getPersonasForRole(data, role);
+  const current = selectedByRole[role];
+  if (current && personas.some((p) => p.id === current)) {
+    return current;
+  }
+  const def = personas.find((p) => p.id === fallbackDefault) || personas[0];
+  return def ? def.id : fallbackDefault;
+}
+
+export function formatHours(val: number | string | null | undefined): string {
+  const num = Number(val || 0);
+  if (Number.isInteger(num)) return String(num);
+  return num.toFixed(1).replace(/\.0$/, "");
 }

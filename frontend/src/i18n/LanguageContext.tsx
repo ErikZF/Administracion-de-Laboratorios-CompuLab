@@ -14,7 +14,7 @@ import {
   type TranslationKey,
 } from "./translations";
 
-const STORAGE_LANG_KEY = "sglab-lang";
+const STORAGE_LANG_KEY = "compulab-lang";
 
 function getInitialLanguage(): Language {
   try {
@@ -23,8 +23,7 @@ function getInitialLanguage(): Language {
   } catch {
     // Ignore storage access failures.
   }
-  // Spanish is the institution's language; English is opt-in.
-  return "es";
+  return "en";
 }
 
 interface LanguageContextValue {

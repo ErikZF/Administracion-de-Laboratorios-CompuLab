@@ -1,51 +1,19 @@
-import { useId, useState, type FormEvent } from "react";
-import { apiClient } from "../api/client";
-import { Icon, type IconName } from "../components/Icon";
-import { ROLE_LABEL } from "../components/Topbar";
-import { Callout } from "../components/ui";
+import { useState, type FormEvent } from "react";
+import { ApiError, apiClient } from "../api/client";
 import { useLanguage } from "../i18n/LanguageContext";
 import type { RoleId, StateSnapshotResponse } from "../types/api";
-import { describeError } from "../utils/errors";
-import { cleanName } from "../utils/format";
-import { labName } from "../utils/rules";
 
-const DEMO_PASSWORD = "sglab123";
-
-interface DemoAccount {
-  id: string;
-  role: RoleId;
-  name: string;
-  detail: string;
-  icon: IconName;
+interface LoginViewProps {
+  data: StateSnapshotResponse | null;
+  loading: boolean;
+  loadError: string | null;
+  theme: "light" | "dark";
+  onToggleTheme: () => void;
+  onRetry: () => void;
+  onLogin: (role: RoleId, personaId: string) => void;
 }
 
-const PREFERRED: Record<RoleId, string> = { student: "202401001", assistant: "A-01", coordinator: "C-C1", support: "C-SUP" };
-
-function demoAccounts(data: StateSnapshotResponse | null): DemoAccount[] {
-  if (!data) return [];
-  const out: DemoAccount[] = [];
-  const students = data.students.filter((s) => s.active);
-  const student = students.find((s) => s.student_id === PREFERRED.student) ?? students[0];
-  if (student) out.push({ id: student.student_id, role: "student", name: student.full_name, detail: student.student_id, icon: "monitor" });
-  const assistants = data.assistants.filter((a) => a.status === "ACTIVE");
-  const assistant = assistants.find((a) => a.assistant_id === PREFERRED.assistant) ?? assistants[0];
-  if (assistant)
-    out.push({ id: assistant.assistant_id, role: "assistant", name: assistant.full_name, detail: assistant.assistant_id, icon: "clock" });
-  const coords = data.coordinators.filter((c) => c.role === "LAB_COORDINATOR");
-  const coord = coords.find((c) => c.coordinator_id === PREFERRED.coordinator) ?? coords[0];
-  if (coord)
-    out.push({
-      id: coord.coordinator_id,
-      role: "coordinator",
-      name: coord.full_name,
-      detail: coord.assigned_lab_id ? labName(data, coord.assigned_lab_id) : coord.coordinator_id,
-      icon: "calendar",
-    });
-  const supports = data.coordinators.filter((c) => c.role === "SUPPORT_COORDINATOR");
-  const support = supports.find((c) => c.coordinator_id === PREFERRED.support) ?? supports[0];
-  if (support) out.push({ id: support.coordinator_id, role: "support", name: support.full_name, detail: support.coordinator_id, icon: "building" });
-  return out;
-}
+const REMEMBERED_ID_KEY = "compulab.rememberedIdentifier";
 
 export function LoginView({
   data,
@@ -55,240 +23,327 @@ export function LoginView({
   onToggleTheme,
   onRetry,
   onLogin,
-}: {
-  data: StateSnapshotResponse | null;
-  loading: boolean;
-  loadError: unknown;
-  theme: "light" | "dark";
-  onToggleTheme: () => void;
-  onRetry: () => void;
-  onLogin: (role: RoleId, personaId: string) => void;
-}) {
-  const { t, lang, toggleLang } = useLanguage();
-  const [identifier, setIdentifier] = useState("");
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [submitting, setSubmitting] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<{ identifier?: string; password?: string }>({});
-  const [formError, setFormError] = useState<{ title: string; hint: string } | null>(null);
-  const idField = useId();
-  const pwField = useId();
-
-  const signIn = async (id: string, pw: string, key: string) => {
-    setSubmitting(key);
-    setFormError(null);
+}: LoginViewProps) {
+  const { lang, toggleLang, t } = useLanguage();
+  const [identifier, setIdentifier] = useState(() => {
     try {
-      const res = await apiClient.login({ identifier: id, password: pw });
-      onLogin(res.role, res.persona_id);
-    } catch (err) {
-      const e = describeError(err, t, "login");
-      setFormError({ title: e.title, hint: e.hint });
-    } finally {
-      setSubmitting(null);
+      return window.localStorage.getItem(REMEMBERED_ID_KEY) || "";
+    } catch {
+      return "";
     }
-  };
+  });
+  const [password, setPassword] = useState("");
+  const [rememberMe, setRememberMe] = useState(true);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showForgotHint, setShowForgotHint] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
-  const onSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const errors: typeof fieldErrors = {};
-    if (!identifier.trim()) errors.identifier = t("login.errorIdentifier");
-    if (!password) errors.password = t("login.errorPassword");
-    setFieldErrors(errors);
-    if (errors.identifier || errors.password) {
-      document.getElementById(errors.identifier ? idField : pwField)?.focus();
+    const formData = new FormData(e.currentTarget);
+    const rawId = (identifier || String(formData.get("username") ?? "")).trim();
+    const rawPassword = password || String(formData.get("password") ?? "");
+    if (!rawId) {
+      setFormError(t("login.errorEmptyIdentifier"));
       return;
     }
-    void signIn(identifier.trim(), password, "form");
+    if (!rawPassword) {
+      setFormError(t("login.errorEmptyPassword"));
+      return;
+    }
+    setSubmitting(true);
+    setFormError(null);
+    try {
+      const res = await apiClient.login({
+        identifier: rawId,
+        password: rawPassword,
+      });
+      try {
+        if (rememberMe) {
+          window.localStorage.setItem(REMEMBERED_ID_KEY, rawId);
+        } else {
+          window.localStorage.removeItem(REMEMBERED_ID_KEY);
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+      onLogin(res.role, res.persona_id);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setFormError(t("login.errorInvalidCredentials"));
+      } else {
+        setFormError(
+          err instanceof Error ? err.message : t("login.errorInvalidCredentials")
+        );
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const accounts = demoAccounts(data);
-  const connErr = loadError && !data ? describeError(loadError, t) : null;
-
   return (
-    <div className="login">
-      <aside className="login-aside" aria-hidden="false">
-        <div className="brand brand-inverse">
-          <span className="brand-mark" aria-hidden="true">
-            SG
+    <div className="login-shell">
+      <header className="login-topbar-minimal">
+        <div className="login-brand-minimal">
+          <span className="login-brand-mark" aria-hidden="true">
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.1"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M9 3h6" />
+              <path d="M10 3v6l-5.2 8.8A2 2 0 0 0 6.5 21h11a2 2 0 0 0 1.7-3.2L14 9V3" />
+              <path d="M7.5 15h9" />
+            </svg>
           </span>
-          <span className="brand-text">
-            <span className="brand-name">SGLab</span>
-            <span className="brand-sub">{t("app.tagline")}</span>
-          </span>
+          <span className="login-brand-name">{t("login.brandTitle")}</span>
         </div>
-        <div className="login-pitch">
-          <h2>{t("login.pitchTitle")}</h2>
-          <ul>
-            <li>
-              <Icon name="monitor" size={18} />
-              <span>{t("login.pitch1")}</span>
-            </li>
-            <li>
-              <Icon name="calendar" size={18} />
-              <span>{t("login.pitch2")}</span>
-            </li>
-            <li>
-              <Icon name="coins" size={18} />
-              <span>{t("login.pitch3")}</span>
-            </li>
-          </ul>
-        </div>
-        <p className="login-foot">{t("login.footer")}</p>
-      </aside>
 
-      <main className="login-main" id="app-main">
-        <div className="login-tools">
-          <button type="button" className="btn btn-ghost btn-sm" onClick={toggleLang} aria-label={t("topbar.langAria")}>
-            <Icon name="globe" size={16} />
-            {lang === "es" ? "English" : "Español"}
-          </button>
+        <div className="topbar-actions">
           <button
             type="button"
-            className="icon-btn"
-            onClick={onToggleTheme}
-            aria-label={theme === "dark" ? t("topbar.lightMode") : t("topbar.darkMode")}
+            id="btn-login-lang-toggle"
+            className="btn-ghost btn-sm lang-toggle"
+            onClick={toggleLang}
+            aria-label={t("topbar.langToggleAria")}
+            title={t("topbar.langToggleTitle")}
           >
-            <Icon name={theme === "dark" ? "sun" : "moon"} size={18} />
+            <span className={lang === "en" ? "is-active" : ""}>EN</span>
+            <span className="lang-sep">/</span>
+            <span className={lang === "es" ? "is-active" : ""}>ES</span>
+          </button>
+
+          <button
+            type="button"
+            id="btn-login-theme-toggle"
+            className="btn-ghost btn-icon theme-toggle"
+            onClick={onToggleTheme}
+            aria-label={
+              theme === "dark" ? t("topbar.switchToLight") : t("topbar.switchToDark")
+            }
+            title={
+              theme === "dark" ? t("topbar.switchToLight") : t("topbar.switchToDark")
+            }
+          >
+            {theme === "dark" ? (
+              <svg
+                className="icon-sun"
+                width="17"
+                height="17"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+              </svg>
+            ) : (
+              <svg
+                className="icon-moon"
+                width="17"
+                height="17"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+            )}
           </button>
         </div>
+      </header>
 
-        <div className="login-card">
-          <div className="brand login-brand-mobile">
-            <span className="brand-mark" aria-hidden="true">
-              SG
-            </span>
-            <span className="brand-text">
-              <span className="brand-name">SGLab</span>
-              <span className="brand-sub">{t("app.tagline")}</span>
-            </span>
-          </div>
-          <h1 className="login-title">{t("login.title")}</h1>
-          <p className="login-subtitle">{t("login.subtitle")}</p>
-
-          {connErr && (
-            <Callout
-              tone="danger"
-              live="assertive"
-              title={t("app.loadErrorTitle")}
-              action={
-                <button type="button" className="btn btn-secondary btn-sm" onClick={onRetry}>
-                  {t("app.retry")}
-                </button>
-              }
-            >
-              {connErr.hint}
-            </Callout>
-          )}
-
-          <form className="form" onSubmit={onSubmit} noValidate>
-            <div className="field">
-              <label htmlFor={idField}>{t("login.identifier")}</label>
-              <input
-                id={idField}
-                className="input"
-                type="text"
-                autoComplete="username"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                aria-invalid={!!fieldErrors.identifier}
-                aria-describedby={fieldErrors.identifier ? `${idField}-err` : `${idField}-hint`}
-              />
-              {fieldErrors.identifier ? (
-                <p className="field-error" id={`${idField}-err`}>
-                  <Icon name="alert" size={14} />
-                  {fieldErrors.identifier}
-                </p>
-              ) : (
-                <p className="field-hint" id={`${idField}-hint`}>
-                  {t("login.identifierHint")}
-                </p>
-              )}
+      <main className="login-main">
+        <div className="login-card-wrap">
+          {loadError ? (
+            <div className="login-error-banner" role="alert">
+              <span>{loadError}</span>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={onRetry}>
+                {t("app.retry")}
+              </button>
             </div>
-            <div className="field">
-              <label htmlFor={pwField}>{t("login.password")}</label>
-              <div className="input-group">
+          ) : null}
+
+          <section className="card login-form-card" aria-labelledby="login-heading">
+            <div className="login-card-header">
+              <p className="login-eyebrow">{t("login.eyebrow")}</p>
+              <h1 id="login-heading" className="login-form-title">
+                {t("login.heading")}
+              </h1>
+            </div>
+
+            <form
+              className="login-form"
+              method="post"
+              action="/api/auth/login"
+              autoComplete="on"
+              onSubmit={handleSubmit}
+              noValidate
+            >
+              <div>
+                <label htmlFor="login-identifier" className="sr-only">
+                  {t("login.identifierLabel")}
+                </label>
                 <input
-                  id={pwField}
-                  className="input"
+                  id="login-identifier"
+                  name="username"
+                  type="text"
+                  inputMode="email"
+                  className="field-input login-input"
+                  value={identifier}
+                  onChange={(e) => {
+                    setIdentifier(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
+                  placeholder={t("login.identifierPlaceholder")}
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  required
+                  aria-invalid={Boolean(formError)}
+                  aria-describedby={formError ? "login-form-error" : undefined}
+                  autoFocus
+                />
+              </div>
+
+              <div className="login-password-wrap">
+                <label htmlFor="login-password" className="sr-only">
+                  {t("login.passwordLabel")}
+                </label>
+                <input
+                  id="login-password"
+                  name="password"
                   type={showPassword ? "text" : "password"}
-                  autoComplete="current-password"
+                  className="field-input login-input login-password-input"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  aria-invalid={!!fieldErrors.password}
-                  aria-describedby={fieldErrors.password ? `${pwField}-err` : undefined}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
+                  placeholder={t("login.passwordPlaceholder")}
+                  autoComplete="current-password"
+                  required
+                  aria-invalid={Boolean(formError)}
+                  aria-describedby={formError ? "login-form-error" : undefined}
                 />
                 <button
                   type="button"
-                  className="input-addon"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? t("login.hidePassword") : t("login.showPassword")}
+                  className="login-password-toggle"
+                  onClick={() => setShowPassword((prev) => !prev)}
                   aria-pressed={showPassword}
+                  aria-controls="login-password"
+                  aria-label={
+                    showPassword ? t("login.hidePassword") : t("login.showPassword")
+                  }
+                  title={
+                    showPassword ? t("login.hidePassword") : t("login.showPassword")
+                  }
                 >
-                  <Icon name={showPassword ? "eyeOff" : "eye"} size={18} />
+                  {showPassword ? (
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+                      <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+                      <line x1="1" y1="1" x2="23" y2="23" />
+                    </svg>
+                  ) : (
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                  )}
                 </button>
               </div>
-              {fieldErrors.password && (
-                <p className="field-error" id={`${pwField}-err`}>
-                  <Icon name="alert" size={14} />
-                  {fieldErrors.password}
-                </p>
-              )}
-            </div>
 
-            {formError && (
-              <Callout tone="danger" live="assertive" title={formError.title}>
-                {formError.hint}
-              </Callout>
-            )}
+              <div className="login-options-row">
+                <label className="login-remember">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                  />
+                  <span>{t("login.rememberMe")}</span>
+                </label>
 
-            <button type="submit" className="btn btn-primary btn-lg btn-block" disabled={submitting !== null}>
-              {submitting === "form" ? t("login.signingIn") : t("login.signIn")}
-            </button>
-          </form>
+                <button
+                  type="button"
+                  className="login-link-btn"
+                  onClick={() => setShowForgotHint((prev) => !prev)}
+                >
+                  {t("login.forgotPassword")}
+                </button>
+              </div>
 
-          <div className="demo-box">
-            <div className="demo-head">
-              <h2 className="demo-title">{t("login.demoTitle")}</h2>
-              <p className="demo-sub">
-                {t("login.demoSub")} <code>{DEMO_PASSWORD}</code>
-              </p>
-            </div>
-            {loading && !data ? (
-              <p className="muted small">{t("login.loadingAccounts")}</p>
-            ) : (
-              <ul className="demo-list">
-                {accounts.map((acc) => (
-                  <li key={acc.id}>
-                    <button
-                      type="button"
-                      className="demo-account"
-                      disabled={submitting !== null}
-                      onClick={() => {
-                        setIdentifier(acc.id);
-                        setPassword(DEMO_PASSWORD);
-                        void signIn(acc.id, DEMO_PASSWORD, acc.id);
-                      }}
-                    >
-                      <span className="demo-icon">
-                        <Icon name={acc.icon} size={18} />
-                      </span>
-                      <span className="demo-text">
-                        <span className="demo-role">{t(ROLE_LABEL[acc.role])}</span>
-                        <span className="demo-name">
-                          {cleanName(acc.name)} · {acc.detail}
-                        </span>
-                      </span>
-                      <span className="demo-go">
-                        {submitting === acc.id ? t("login.signingIn") : <Icon name="arrowRight" size={16} />}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+              {showForgotHint ? (
+                <div className="login-hint-box">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10" />
+                    <path d="M12 16v-4" />
+                    <path d="M12 8h.01" />
+                  </svg>
+                  <span>{t("login.forgotHint")}</span>
+                </div>
+              ) : null}
+
+              {formError ? (
+                <div id="login-form-error" className="login-form-error" role="alert">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10" />
+                    <line x1="12" y1="8" x2="12" y2="12" />
+                    <line x1="12" y1="16" x2="12.01" y2="16" />
+                  </svg>
+                  <span>{formError}</span>
+                </div>
+              ) : null}
+
+              <button
+                type="submit"
+                id="btn-login-submit"
+                className="btn btn-primary login-submit"
+                disabled={submitting || (loading && !data)}
+              >
+                {submitting
+                  ? t("login.signingIn")
+                  : loading && !data
+                  ? t("login.loadingAccounts")
+                  : t("login.signIn")}
+              </button>
+            </form>
+          </section>
         </div>
       </main>
     </div>
