@@ -1,28 +1,29 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="SGLab: reservas de estaciones, horarios de asistentes y cierre de mes de los laboratorios de la Escuela de Computación." />
-    <meta name="theme-color" content="#0f2747" />
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d4ed8'/%3E%3Ctext x='16' y='21' font-family='Arial' font-size='13' font-weight='700' fill='white' text-anchor='middle'%3ESG%3C/text%3E%3C/svg%3E" />
-    <title>SGLab</title>
+    <meta name="description" content="CompuLab — Workstation booking, assistant shifts, and lab operations." />
+    <title>CompuLab — Workstation Booking</title>
     <script>
-      // Apply the theme before first paint to avoid a flash (saved choice, else OS preference).
       (() => {
-        let theme = "light";
         try {
-          const saved = localStorage.getItem("sglab-theme");
-          if (saved === "light" || saved === "dark") theme = saved;
-          else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) theme = "dark";
+          const saved = localStorage.getItem("compulab-theme");
+          const theme = saved === "light" || saved === "dark" ? saved : "light";
+          document.documentElement.setAttribute("data-theme", theme);
         } catch {
-          /* storage unavailable */
+          document.documentElement.setAttribute("data-theme", "light");
         }
-        document.documentElement.setAttribute("data-theme", theme);
       })();
     </script>
-    <script type="module" crossorigin src="/assets/index-UpN33jD5.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-DNSU14wW.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <script type="module" crossorigin src="/assets/index-n4ZfdQXA.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-DRPQiYlX.css">
   </head>
   <body>
     <div id="root"></div>
