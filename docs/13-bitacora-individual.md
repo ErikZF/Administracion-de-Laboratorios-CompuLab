@@ -6,10 +6,11 @@ Cada integrante anotó sus propias sesiones de trabajo: fecha, horario, duració
 
 | Integrante | Sesiones | Horas | Commits |
 | :--- | :---: | :---: | :---: |
-| Vargas Vargas Neithan | 10 | 31 h 05 min | 24 |
+| Vargas Vargas Neithan | 12 | 35 h 45 min | 40 |
 | Jiménez Mata Johana | 8 | 28 h 45 min | 15 |
 | Zhou Feng Erik | 10 | 31 h 30 min | 28 |
-| **Total** | **28** | **91 h 20 min** | **67** |
+| Automatización (Dependabot) | — | — | 2 |
+| **Total** | **30** | **96 h 00 min** | **85** |
 
 ## Sesiones
 
@@ -27,8 +28,10 @@ Cada integrante anotó sus propias sesiones de trabajo: fecha, horario, duració
 | Viernes 27 nov | 10:30–13:20 | 2 h 50 min | Pruebas de CU-12, incluidos el recargo según la hora de inicio del turno y el tope en semanas que cruzan de mes. Sumé la prueba de punta a punta, las del cambio de estado de máquinas y de las marcas de asistencia, y las de turnos que terminan sin asistente. | #41, #42, #43 |
 | Viernes 27 nov | 20:00–23:05 | 3 h 05 min | Documenté los diagramas de secuencia y de estados. Después escribí las funciones de aptitud para que el build falle si alguien rompe las capas. | #51, #52 |
 | Sábado 28 nov | 09:00–11:15 | 2 h 15 min | Le planté violaciones a propósito a cada función de aptitud para comprobar que las detecta, y dejé un script que corre todo junto. | #53, #54 |
+| Domingo 29 nov | 07:30–10:30 | 3 h 00 min | Integré PRs de Dependabot, renombré el paquete de `sglab` a `compulab`, actualicé contratos, UI minimalista, `vite-env.d.ts` para CI en TypeScript 7 y corregí el bloqueo de fines de semana y clics en Horario. | #70, #71, #72, #73, #74, #75, #76, #77, #78 |
+| Domingo 29 nov | 10:30–12:10 | 1 h 40 min | Sincronicé nombres de laboratorios en toda la UI y docs, asigné turnos multi-lab a asistentes con validación de entrada, dejé el cierre mensual solo de asistencia, rediseñé la vista de Coordinador estilo Outlook y cerré la bitácora. | #79, #80, #81, #82, #83, #84, #85 |
 
-Total: 10 sesiones, 31 h 05 min, 24 commits.
+Total: 12 sesiones, 35 h 45 min, 40 commits.
 
 ### Jiménez Mata Johana
 
@@ -133,3 +136,21 @@ Total: 10 sesiones, 31 h 30 min, 28 commits.
 | 65 | dom 29 nov 13:55 | Jiménez Mata Johana | `chore(docker): add .dockerignore to keep the build context small` |
 | 66 | dom 29 nov 14:40 | Jiménez Mata Johana | `docs: add group evaluation and peer review (cap. 12)` |
 | 67 | dom 29 nov 16:53 | Jiménez Mata Johana | `docs: add individual work logs for all team members (cap. 13)` |
+| 68 | dom 29 nov 09:20 | Dependabot | `build(deps): bump the actions group with 8 updates` |
+| 69 | dom 29 nov 09:20 | Dependabot | `build(deps-dev): bump the build-tooling group` |
+| 70 | dom 29 nov 07:38 | Vargas Vargas Neithan | `Merge pull request #1 from ErikZF/dependabot/github_actions/actions-e3f1f60dce` |
+| 71 | dom 29 nov 08:26 | Vargas Vargas Neithan | `Merge pull request #2 from ErikZF/dependabot/npm_and_yarn/frontend/build-tooling-93c55b71b6` |
+| 72 | dom 29 nov 08:16 | Vargas Vargas Neithan | `refactor: rename sglab package, tests, and infra to compulab` |
+| 73 | dom 29 nov 08:16 | Vargas Vargas Neithan | `docs: update contracts and architecture docs from SGLab to CompuLab` |
+| 74 | dom 29 nov 08:16 | Vargas Vargas Neithan | `feat(ui): translate minimalist CompuLab UI and remove demo controls` |
+| 75 | dom 29 nov 08:16 | Vargas Vargas Neithan | `build(ui): rebuild CompuLab production frontend bundle` |
+| 76 | dom 29 nov 08:29 | Vargas Vargas Neithan | `chore: finalize README, UX docs, contracts, frontend fixes, and CU12 edge-case test` |
+| 77 | dom 29 nov 10:18 | Vargas Vargas Neithan | `fix(frontend): add vite-env.d.ts for CSS side-effect import in TS 7` |
+| 78 | dom 29 nov 10:31 | Vargas Vargas Neithan | `fix(schedule): block weekends, enforce shift coverage and 2h max, fix Horario clicks` |
+| 79 | dom 29 nov 10:56 | Vargas Vargas Neithan | `docs: sync lab names, campus locations, and Mon-Fri schedule rules with UI` |
+| 80 | dom 29 nov 11:05 | Vargas Vargas Neithan | `fix(ui): unify lab names and campuses across all views and modals` |
+| 81 | dom 29 nov 11:30 | Vargas Vargas Neithan | `feat(assistant): schedule demo assistants across labs and gate check-in to shift start` |
+| 82 | dom 29 nov 11:36 | Vargas Vargas Neithan | `refactor(closure): make monthly close attendance-only and remove tariff/money types from contract` |
+| 83 | dom 29 nov 11:52 | Vargas Vargas Neithan | `style(coordinator): Outlook-inspired 5-day work-week calendar, palette, and form layout` |
+| 84 | dom 29 nov 11:56 | Vargas Vargas Neithan | `style(coordinator): remove card bubbles, use crisp hairline split, compact form, hide weekend availability` |
+| 85 | dom 29 nov 12:04 | Vargas Vargas Neithan | `docs: update individual work log and repository commit appendix (cap. 13)` |
