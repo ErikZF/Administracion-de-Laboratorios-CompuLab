@@ -50,7 +50,7 @@ Todo error responde con:
 { "error": "Mensaje legible (en inglés, para el registro)", "code": "CODIGO" }
 ```
 
-El frontend muestra un texto propio en español o inglés según `code` (`frontend/src/utils/errors.ts`).
+El frontend muestra un texto propio en español o inglés según `code`.
 
 | `code` | HTTP | Origen |
 | :--- | :---: | :--- |
@@ -81,7 +81,7 @@ Solo para desarrollo con Vite. Orígenes permitidos: `COMPULAB_CORS_ORIGINS` (po
 
 ### 1.7 Avisos
 
-Los avisos (`notifications[]`) se escriben en español, con "usted". El frontend reconoce cada uno por su asunto y lo muestra en el idioma elegido (`frontend/src/utils/notifications.ts`); un asunto que no reconoce se muestra tal cual.
+Los avisos (`notifications[]`) se escriben en español, con "usted". El frontend reconoce cada uno por su asunto y lo muestra en el idioma elegido; un asunto que no reconoce se muestra tal cual.
 
 | Asunto | Destinatario | Cuándo |
 | :--- | :--- | :--- |

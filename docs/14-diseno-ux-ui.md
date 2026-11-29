@@ -9,12 +9,12 @@ La interfaz es una SPA en React 19 y TypeScript (`frontend/src/`) que Flask sirv
 | Un solo reloj: la barra superior muestra la "Hora del sistema" que manda el servidor y todas las reglas de la pantalla la usan. | Si la pantalla usara la hora del teléfono, un estudiante podría ver "faltan 2 minutos" mientras el servidor ya liberó su reserva. | N1 visibilidad del estado |
 | Las reglas se muestran antes de actuar, como chips cortos: "Máx. 2 h · 1 reserva activa · 6 h por semana · se libera a los 15 min · solo con asistente de turno"; en turnos, "sin traslapes aunque sea otro laboratorio o campus · tope de Becas · solo bloques declarados salvo que acepte · solo activos". | El usuario no tiene que recordar las reglas ni descubrirlas con un error. | N5 prevención de errores, N6 reconocer antes que recordar, N10 ayuda |
 | Las opciones inválidas aparecen deshabilitadas con el motivo (por ejemplo, una duración de 2 h 30 min). | Mejor impedir el error que explicarlo después. El servidor valida igual. | N5 |
-| Cada código de error del backend (`LAB_CLOSED`, `RESERVATION_LIMIT`, `WEEKLY_CAP_EXCEEDED`...) se traduce a un título y una sugerencia concreta en español e inglés (`utils/errors.ts`), con `role="alert"`. | "La máquina ya está reservada en esa franja. Elija otra estación u otra hora" sirve; "409 Conflict" no. | N9 ayudar a reconocer y recuperarse de errores; WCAG 3.3.1, 3.3.3 |
+| Cada código de error del backend (`LAB_CLOSED`, `RESERVATION_LIMIT`, `WEEKLY_CAP_EXCEEDED`...) se traduce a un título y una sugerencia concreta en español e inglés, con `role="alert"`. | "La máquina ya está reservada en esa franja. Elija otra estación u otra hora" sirve; "409 Conflict" no. | N9 ayudar a reconocer y recuperarse de errores; WCAG 3.3.1, 3.3.3 |
 | Acciones reversibles con "Deshacer" en el aviso (cancelar una reserva); las irreversibles con diálogo de confirmación. | Control del usuario sin diálogos innecesarios. | N3 control y libertad |
-| Español neutro con "usted"; inglés completo. Diccionario tipado: 471 claves en cada idioma y el compilador falla si falta una. | El TEC tiene estudiantes de intercambio; un texto sin traducir rompe la consistencia. | N2 lenguaje del usuario, N4 consistencia; WCAG 3.1.1 |
+| Español neutro con "usted"; inglés completo. Diccionario tipado con más de 400 claves en cada idioma (EN/ES) y el compilador falla si falta una. | El TEC tiene estudiantes de intercambio; un texto sin traducir rompe la consistencia. | N2 lenguaje del usuario, N4 consistencia; WCAG 3.1.1 |
 | Tema claro y oscuro con la misma jerarquía. | Laboratorios con poca luz en la noche y pantallas al sol en el día. | WCAG 1.4.3 en ambos temas |
 | Sin recursos de terceros: fuente del sistema e íconos SVG propios. | Restricción R-03 y carga más rápida en la red del campus. | — |
-| Cada usuario ve solo sus avisos (`utils/notifications.ts`). El servidor los escribe en español; la interfaz reconoce cada uno por su asunto y lo muestra en el idioma elegido. | Privacidad: un estudiante no debe ver las reservas canceladas de otro. Un aviso a medio traducir rompe la consistencia. | N4 consistencia |
+| Cada usuario ve solo sus avisos. El servidor los escribe en español; la interfaz reconoce cada uno por su asunto y lo muestra en el idioma elegido. | Privacidad: un estudiante no debe ver las reservas canceladas de otro. Un aviso a medio traducir rompe la consistencia. | N4 consistencia |
 
 ## 2. Por rol y caso de uso
 
@@ -42,12 +42,12 @@ Objetivos táctiles de 40 a 56 px (WCAG 2.5.5 es AAA; lo tomamos como referencia
 
 ### 2.3 Coordinador de laboratorio y de soporte: asignar turno (CU-04)
 
-`SchedulePlanner.tsx` muestra la semana del laboratorio en un calendario:
+`CoordinatorView.tsx` muestra la semana del laboratorio en un calendario semanal (Weekly Calendar Grid) junto con el planificador para asignar turnos (Assign Shift):
 
 - Los turnos del asistente elegido en otros laboratorios aparecen como bloques "fantasma" en gris. Así el traslape entre laboratorios o campus (CU04-EXT-3) se ve antes de guardar.
 - El borrador del turno se pinta verde si cumple todas las reglas y rojo si no.
 - Selector de asistente con sus horas de la semana; los inactivos aparecen pero no se pueden elegir (CU04-EXT-2).
-- Medidor de horas contra el tope (`role="meter"` con texto alternativo).
+- Indicador de horas contra el tope semanal con texto descriptivo.
 - Chips con los bloques de disponibilidad declarados. Si el bloque está fuera, aparece una casilla explícita en la que el coordinador confirma que el asistente aceptó cubrir ese horario fuera de su disponibilidad declarada (CU04-POS-3).
 - Lista de verificación: permiso, activo, traslape (nombra el turno en conflicto), tope y disponibilidad.
 - Aviso cuando el turno empieza a las 18:00 o después o en fin de semana, porque se pagará con recargo.
@@ -76,7 +76,7 @@ Heurísticas: N1, N5, N6, N7 (el coordinador de soporte cambia de laboratorio si
 | 2.4.2 Título de página | `document.title` cambia con la vista (`<vista> · CompuLab`). |
 | 2.4.7 Foco visible | Contorno de 3 px con `:focus-visible` en todos los controles. |
 | 3.3.1 y 3.3.3 Errores | Mensaje que identifica el error y sugiere cómo corregirlo, anunciado con `role="alert"`. |
-| 4.1.2 Nombre, función, valor | Roles ARIA en pestañas, medidor y regiones; nombres accesibles en las estaciones del plano. |
+| 4.1.2 Nombre, función, valor | Roles ARIA en pestañas y regiones; nombres accesibles en las estaciones del plano. |
 | 4.1.3 Mensajes de estado | Avisos en regiones `aria-live` (`polite` para confirmaciones, `assertive` para errores) en `ToastRegion.tsx`. |
 | 2.3.3 (referencia) | `prefers-reduced-motion` desactiva las transiciones no esenciales. |
 
@@ -99,8 +99,6 @@ No hicimos pruebas con usuarios reales ni con lector de pantalla completo; queda
 | `components/ToastRegion.tsx` | Avisos en regiones vivas, con "Deshacer". |
 | `components/Modals.tsx` | Diálogos nativos, incluido el de acción irreversible. |
 | `components/LabFloorplan.tsx` | Plano de cada laboratorio con estados accesibles. |
-| `components/SchedulePlanner.tsx` | Calendario semanal y lista de verificación de CU-04. |
-| `components/ui.tsx`, `Icon.tsx` | Pestañas, medidor, botones e íconos SVG. |
-| `views/LoginView.tsx`, `StudentView.tsx`, `AssistantView.tsx`, `CoordinatorView.tsx`, `SupportView.tsx` | Una vista por rol. |
+| `views/LoginView.tsx`, `StudentView.tsx`, `AssistantView.tsx`, `CoordinatorView.tsx`, `SupportView.tsx` | Una vista por rol; `CoordinatorView.tsx` incluye el calendario semanal y la asignación de turnos (CU-04). |
 | `i18n/` | Diccionario ES/EN tipado y contexto de idioma. |
-| `utils/` | Tiempo, reglas, errores, avisos y formato. |
+| `utils/format.ts` | Utilidades de formato para fechas, horas y moneda. |

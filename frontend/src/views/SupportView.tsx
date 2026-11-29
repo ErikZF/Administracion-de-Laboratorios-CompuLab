@@ -144,6 +144,18 @@ function validateClosureInputs(
   };
 }
 
+function getPreviousMonthPeriod(clockDate: string): string {
+  const match = /^(\d{4})-(\d{2})-\d{2}$/.exec(String(clockDate || "").trim());
+  if (!match) return "2026-10";
+  let year = Number(match[1]);
+  let month = Number(match[2]) - 1;
+  if (month === 0) {
+    month = 12;
+    year -= 1;
+  }
+  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}`;
+}
+
 interface SupportViewProps {
   data: StateSnapshotResponse;
   selectedPersonaId: string;
@@ -159,7 +171,9 @@ export function SupportView({
 }: SupportViewProps) {
   const { lang, t } = useLanguage();
   const [activeTab, setActiveTab] = useState<"ops" | "payroll">("ops");
-  const [selectedPeriod, setSelectedPeriod] = useState("2026-10");
+  const [selectedPeriod, setSelectedPeriod] = useState(() =>
+    getPreviousMonthPeriod(data.clock_date)
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittedInvalid, setSubmittedInvalid] = useState(false);
 

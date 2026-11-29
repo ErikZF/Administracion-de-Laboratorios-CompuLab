@@ -333,7 +333,7 @@ export function AssistantView({
       r.day_date === data.clock_date &&
       (r.status === "ACTIVE" || r.status === "CHECKED_IN")
   );
-  const eligibleNoShows = Number(data.metrics?.eligible_no_shows_now || 0);
+  const eligibleNoShows = todaysReservations.filter((r) => r.is_no_show_now).length;
   const assistantLab = labsById.get(assistantLabId);
   const assistantLabName = assistantLab
     ? assistantLab.name

@@ -1,6 +1,4 @@
 import type {
-  AdvanceClockRequest,
-  AdvanceClockResponse,
   ApiErrorResponse,
   AssignShiftRequest,
   AssignShiftResponse,
@@ -17,7 +15,6 @@ import type {
   ReservationIdRequest,
   ReserveMachineRequest,
   ReserveMachineResponse,
-  ResetDemoResponse,
   StateSnapshotResponse,
   ToggleMachineStatusRequest,
   ToggleMachineStatusResponse,
@@ -161,23 +158,7 @@ export const apiClient = {
     });
   },
 
-  /** 4.11 POST /api/clock/advance */
-  advanceClock(body: AdvanceClockRequest): Promise<AdvanceClockResponse> {
-    return requestJson<AdvanceClockResponse>("/api/clock/advance", {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-  },
-
-  /** 4.12 POST /api/reset */
-  resetDemo(): Promise<ResetDemoResponse> {
-    return requestJson<ResetDemoResponse>("/api/reset", {
-      method: "POST",
-      body: "{}",
-    });
-  },
-
-  /** 4.13 POST /api/auth/login */
+  /** 4.11 POST /api/auth/login */
   login(body: LoginRequest): Promise<LoginResponse> {
     return requestJson<LoginResponse>("/api/auth/login", {
       method: "POST",

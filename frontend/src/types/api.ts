@@ -342,6 +342,7 @@ export interface ToggleMachineStatusResponse {
   machine: MachineDTO;
   /** ACTIVE reservations cancelled by the system when the machine went out of service. */
   cancelled_reservation_ids: string[];
+  notifications: NotificationSummaryDTO[];
 }
 
 /** POST /api/payroll/close */
@@ -366,32 +367,6 @@ export interface MarkAttendanceRequest {
 
 export interface MarkAttendanceResponse {
   attendance: AttendanceRecordDTO;
-}
-
-/** POST /api/clock/advance */
-export type AdvanceClockRequest =
-  | {
-      iso_datetime: IsoDateTimeString;
-      minutes?: never;
-      hours?: never;
-      days?: never;
-    }
-  | {
-      iso_datetime?: never;
-      minutes?: number;
-      hours?: number;
-      days?: number;
-    };
-
-export interface AdvanceClockResponse {
-  clock: IsoDateTimeString;
-  clock_display: string;
-}
-
-/** POST /api/reset */
-export interface ResetDemoResponse {
-  status: "reset";
-  clock: IsoDateTimeString;
 }
 
 /** POST /api/auth/login */

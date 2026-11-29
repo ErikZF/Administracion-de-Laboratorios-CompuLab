@@ -320,6 +320,19 @@ class CloseMonthUseCaseTests(unittest.TestCase):
             self.use_case.execute(CloseMonthCommand(2026, 10, "COORD-SUP"))
         self.assertIsNone(self.closure_repo.get_by_month(2026, 10))
 
+    def test_cu12_ext4_rejects_closing_when_open_attendance_in_previous_month_straddling_week(self) -> None:
+        # ISO week 49 runs Mon 2026-11-30 .. Sun 2026-12-06; open record on Nov 30 blocks closing Dec.
+        self.clock.set_time(datetime(2027, 1, 1, 9, 0))
+        self._attend(
+            "AR-OPEN-NOV30", "SH-OPEN-NOV30", "AST-B", datetime(2026, 11, 30, 8, 0), None,
+            shift_start=time(8, 0), shift_end=time(12, 0),
+        )
+        self._attend("AR-DEC01", "SH-DEC01", "AST-B", datetime(2026, 12, 1, 8, 0), datetime(2026, 12, 1, 12, 0))
+
+        with self.assertRaises(MonthClosureError):
+            self.use_case.execute(CloseMonthCommand(2026, 12, "COORD-SUP"))
+        self.assertIsNone(self.closure_repo.get_by_month(2026, 12))
+
     def test_cu12_ext5_rejects_closing_when_attendance_shift_is_missing(self) -> None:
         self.attendance_repo.save(
             AttendanceRecord(

@@ -63,6 +63,7 @@ export type ApiErrorCode =
   | "ATTENDANCE_TOO_SHORT"
   | "CLOCK_NOT_SIMULATED"
   | "DOMAIN_ERROR"
+  | "INTERNAL_ERROR"
   | "INVALID_RESPONSE";
 
 export interface ApiErrorResponse {
@@ -339,6 +340,7 @@ export interface ToggleMachineStatusResponse {
   machine: MachineDTO;
   /** ACTIVE reservations cancelled by the system when the machine went out of service. */
   cancelled_reservation_ids: string[];
+  notifications: NotificationSummaryDTO[];
 }
 
 /** POST /api/payroll/close */

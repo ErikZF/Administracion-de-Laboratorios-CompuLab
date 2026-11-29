@@ -40,19 +40,6 @@ interface BenchMeta {
   spec2: string;
 }
 
-function getLocalTodayIso(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
-function getLocalNowMinutes(): number {
-  const now = new Date();
-  return now.getHours() * 60 + now.getMinutes();
-}
-
 function timeToMinutes(hhmm: string | null): number | null {
   if (typeof hhmm !== "string" || !/^\d{2}:\d{2}$/.test(hhmm)) return null;
   const [h, m] = hhmm.split(":").map(Number);
@@ -313,18 +300,11 @@ export function StudentView({
   }, [data.labs, selectedLabId]);
 
   const [labId, setLabId] = useState<string>(defaultLabId);
-  const [dayDate, setDayDate] = useState<string>(() => {
-    const localToday = getLocalTodayIso();
-    return data.clock_date > localToday ? data.clock_date : localToday;
-  });
+  const [dayDate, setDayDate] = useState<string>(data.clock_date);
   const [startTime, setStartTime] = useState<string>(() => {
-    const localToday = getLocalTodayIso();
-    const initDate = data.clock_date > localToday ? data.clock_date : localToday;
-    if (initDate === localToday) {
-      const nextSlot = Math.max(7 * 60, Math.min(20 * 60, Math.ceil(getLocalNowMinutes() / 30) * 30));
-      return minutesToTime(nextSlot);
-    }
-    return suggestSlotForLab(data, defaultLabId, initDate).startTime;
+    const clockMin = timeToMinutes(data.clock_time.slice(0, 5)) ?? 7 * 60;
+    const nextSlot = Math.max(7 * 60, Math.min(20 * 60, Math.ceil(clockMin / 30) * 30));
+    return minutesToTime(nextSlot);
   });
   const [durationMinutes, setDurationMinutes] = useState<number>(() => {
     return suggestSlotForLab(data, defaultLabId, data.clock_date).durationMinutes;
@@ -394,11 +374,11 @@ export function StudentView({
   // Recompute suggested slot when untampered or clock changes
   useEffect(() => {
     if (!timeTouched && labId) {
-      const localToday = getLocalTodayIso();
-      if (dayDate === localToday) {
+      if (dayDate === data.clock_date) {
+        const clockMin = timeToMinutes(data.clock_time.slice(0, 5)) ?? 7 * 60;
         const nextSlot = Math.max(
           7 * 60,
-          Math.min(20 * 60, Math.ceil(getLocalNowMinutes() / 30) * 30)
+          Math.min(20 * 60, Math.ceil(clockMin / 30) * 30)
         );
         setStartTime(minutesToTime(nextSlot));
         setDurationMinutes(60);
@@ -622,12 +602,8 @@ export function StudentView({
   ];
 
   const renderStep1 = () => {
-    const localTodayIso = getLocalTodayIso();
-    const todayIso = data.clock_date > localTodayIso ? data.clock_date : localTodayIso;
-    const clockMin =
-      todayIso === localTodayIso
-        ? getLocalNowMinutes()
-        : (timeToMinutes(data.clock_time.slice(0, 5)) ?? 0);
+    const todayIso = data.clock_date;
+    const clockMin = timeToMinutes(data.clock_time.slice(0, 5)) ?? 0;
 
     // Standard full-day schedule for every lab: 07:00 – 21:00 (28 half-hour slots)
     const rangeStartMin = 7 * 60;

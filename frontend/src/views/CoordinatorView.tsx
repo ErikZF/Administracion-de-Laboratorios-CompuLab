@@ -5,6 +5,7 @@ import { useLanguage } from "../i18n/LanguageContext";
 import {
   COORD_TAB_LABELS_BY_LANG,
   FULL_WEEKDAYS_MON_FIRST,
+  MONTHS_SHORT,
   SHORT_WEEKDAYS_MON_FIRST,
   type Language,
   type TranslateFn,
@@ -23,11 +24,40 @@ const STATUS_LABEL_KEYS: Record<string, TranslationKey> = {
   DISMISSED: "coord.status.DISMISSED",
 };
 
-const SHIFT_STATUS_LABEL_KEYS: Record<string, TranslationKey> = {
-  SCHEDULED: "coord.shiftStatus.SCHEDULED",
-  COMPLETED: "coord.shiftStatus.COMPLETED",
-  UNCOVERED: "coord.shiftStatus.UNCOVERED",
-};
+const CAL_START_HOUR = 7;
+const CAL_END_HOUR = 21;
+const CAL_ROW_PX = 36;
+const CAL_HOURS = Array.from(
+  { length: CAL_END_HOUR - CAL_START_HOUR },
+  (_, i) => CAL_START_HOUR + i
+);
+
+function buildTimeOptions(startMin: number, endMin: number): string[] {
+  const opts: string[] = [];
+  for (let m = startMin; m <= endMin; m += 30) {
+    const h = String(Math.floor(m / 60)).padStart(2, "0");
+    const min = String(m % 60).padStart(2, "0");
+    opts.push(`${h}:${min}`);
+  }
+  return opts;
+}
+
+const START_TIME_OPTIONS = buildTimeOptions(CAL_START_HOUR * 60, (CAL_END_HOUR - 1) * 60 + 30);
+const END_TIME_OPTIONS = buildTimeOptions(CAL_START_HOUR * 60 + 30, CAL_END_HOUR * 60);
+
+function shortAssistantName(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/);
+  if (parts.length <= 1) return fullName;
+  return `${parts[0]} ${parts[1][0]}.`;
+}
+
+function getMondayOfWeek(isoDate: string): string {
+  const dt = parseUtcDate(isoDate);
+  if (!dt) return isoDate;
+  const monBased = (dt.getUTCDay() + 6) % 7;
+  dt.setUTCDate(dt.getUTCDate() - monBased);
+  return dt.toISOString().slice(0, 10);
+}
 
 function parseUtcDate(dateStr: string | null | undefined): Date | null {
   if (typeof dateStr !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
@@ -482,7 +512,6 @@ export function CoordinatorView({
     (c) => c.coordinator_id === coordinatorId
   );
 
-  const [labFilter, setLabFilter] = useState<string>("ALL");
   const [labId, setLabId] = useState<string>(
     activeCoord?.assigned_lab_id || labs[0]?.lab_id || ""
   );
@@ -496,10 +525,11 @@ export function CoordinatorView({
   const [startTime, setStartTime] = useState<string>("08:00");
   const [endTime, setEndTime] = useState<string>("12:00");
   const [override, setOverride] = useState<boolean>(false);
+  const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
   const [interacted, setInteracted] = useState<boolean>(false);
   const [serverError, setServerError] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<"schedule" | "assign">("schedule");
+  const [weekOffset, setWeekOffset] = useState<number>(0);
 
   // When coordinator persona changes, reset slot & default lab
   useEffect(() => {
@@ -523,6 +553,7 @@ export function CoordinatorView({
     setStartTime(smart.startTime);
     setEndTime(smart.endTime);
     setOverride(false);
+    setShowAdvanced(false);
     setInteracted(false);
     setServerError("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -563,23 +594,85 @@ export function CoordinatorView({
     [assistants]
   );
 
-  const filteredShifts = useMemo(
-    () =>
-      shifts
-        .filter((s) => labFilter === "ALL" || s.lab_id === labFilter)
-        .slice()
-        .sort((a, b) => {
-          if (a.day_date !== b.day_date) return a.day_date.localeCompare(b.day_date);
-          if (a.start_time !== b.start_time)
-            return a.start_time.localeCompare(b.start_time);
-          return a.lab_id.localeCompare(b.lab_id);
-        }),
-    [shifts, labFilter]
+  const displayedMonday = useMemo(() => {
+    const baseMonday = getMondayOfWeek(data.clock_date);
+    return addDaysUtc(baseMonday, weekOffset * 7);
+  }, [data.clock_date, weekOffset]);
+
+  const weekDays = useMemo(
+    () => Array.from({ length: 7 }, (_, i) => addDaysUtc(displayedMonday, i)),
+    [displayedMonday]
   );
+
+  const weekDaySet = useMemo(() => new Set(weekDays), [weekDays]);
+
+  const displayedIsoWeek = useMemo(
+    () => getIsoWeek(displayedMonday) || data.clock_iso_week,
+    [displayedMonday, data.clock_iso_week]
+  );
+
+  const calendarLabShifts = useMemo(
+    () =>
+      shifts.filter((s) => s.lab_id === labId && weekDaySet.has(s.day_date)),
+    [shifts, labId, weekDaySet]
+  );
+
+  const otherLabAssistantShifts = useMemo(
+    () =>
+      assistantId
+        ? shifts.filter(
+            (s) =>
+              s.assistant_id === assistantId &&
+              s.lab_id !== labId &&
+              weekDaySet.has(s.day_date)
+          )
+        : [],
+    [shifts, assistantId, labId, weekDaySet]
+  );
+
+  const calendarStats = useMemo(() => {
+    let totalHours = 0;
+    let uncovered = 0;
+    for (const s of calendarLabShifts) {
+      totalHours += Number(s.duration_hours || 0);
+      if (s.status === "UNCOVERED") uncovered += 1;
+    }
+    return {
+      count: calendarLabShifts.length,
+      hours: formatHours(totalHours),
+      uncovered,
+    };
+  }, [calendarLabShifts]);
+
+  const ghostBlock = useMemo(() => {
+    if (!weekDaySet.has(dayDate)) return null;
+    const sMin = parseTimeMinutes(startTime);
+    const eMin = parseTimeMinutes(endTime);
+    if (sMin === null || eMin === null || eMin <= sMin) return null;
+    const minBound = CAL_START_HOUR * 60;
+    const maxBound = CAL_END_HOUR * 60;
+    const clampedStart = Math.max(minBound, Math.min(maxBound, sMin));
+    const clampedEnd = Math.max(clampedStart, Math.min(maxBound, eMin));
+    if (clampedEnd <= clampedStart) return null;
+    return {
+      dayDate,
+      startTime,
+      endTime,
+      topPx: ((clampedStart - minBound) / 60) * CAL_ROW_PX,
+      heightPx: Math.max(22, ((clampedEnd - clampedStart) / 60) * CAL_ROW_PX),
+    };
+  }, [weekDaySet, dayDate, startTime, endTime]);
 
   const selectedAssistant = assistants.find(
     (a) => a.assistant_id === assistantId
   );
+
+  const isLabCoord =
+    activeCoord?.role === "LAB_COORDINATOR" &&
+    Boolean(activeCoord.assigned_lab_id);
+  const selectableLabs = isLabCoord
+    ? labs.filter((l) => l.lab_id === activeCoord?.assigned_lab_id)
+    : labs;
 
   const activeCoordLab = activeCoord?.assigned_lab_id
     ? labs.find((l) => l.lab_id === activeCoord.assigned_lab_id)
@@ -591,10 +684,19 @@ export function CoordinatorView({
     : t("coord.subtitleFallback");
 
   const surchargePct = formatHours(data.tariff_policy?.surcharge_percent ?? 25);
-  const weekTag = formatWeekTag(data.clock_iso_week);
   const tabLabels = COORD_TAB_LABELS_BY_LANG[lang];
   const shortWeekdays = SHORT_WEEKDAYS_MON_FIRST[lang];
   const fullWeekdays = FULL_WEEKDAYS_MON_FIRST[lang];
+  const monthsShort = MONTHS_SHORT[lang];
+
+  const firstDayDate = parseUtcDate(weekDays[0]);
+  const lastDayDate = parseUtcDate(weekDays[6]);
+  const weekRangeLabel =
+    firstDayDate && lastDayDate
+      ? `${firstDayDate.getUTCDate()} ${monthsShort[firstDayDate.getUTCMonth()]} – ${lastDayDate.getUTCDate()} ${monthsShort[lastDayDate.getUTCMonth()]}`
+      : "";
+  const displayedWeekTag = formatWeekTag(displayedIsoWeek);
+  const selectedLabObj = labs.find((l) => l.lab_id === labId);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -650,621 +752,658 @@ export function CoordinatorView({
     fillClass = "is-warn";
   }
 
-  const tabs = [
-    {
-      id: "schedule" as const,
-      label: t("coord.weeklyCoverage"),
-      icon: (
-        <svg
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.9"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <rect x="3" y="4" width="18" height="18" rx="2" />
-          <line x1="16" y1="2" x2="16" y2="6" />
-          <line x1="8" y1="2" x2="8" y2="6" />
-          <line x1="3" y1="10" x2="21" y2="10" />
-        </svg>
-      ),
-    },
-    {
-      id: "assign" as const,
-      label: t("coord.assignTitle"),
-      icon: (
-        <svg
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.9"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <circle cx="12" cy="12" r="9" />
-          <line x1="12" y1="8" x2="12" y2="16" />
-          <line x1="8" y1="12" x2="16" y2="12" />
-        </svg>
-      ),
-    },
-  ];
+  const handleSlotClick = (dayIso: string, hour: number) => {
+    const startMin = hour * 60;
+    const endMin = Math.min((hour + 4) * 60, CAL_END_HOUR * 60);
+    const pad = (m: number) =>
+      `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+    setDayDate(dayIso);
+    setStartTime(pad(startMin));
+    setEndTime(pad(endMin));
+    setInteracted(true);
+    setServerError("");
+  };
 
   return (
     <div className="fluent-shell">
-      <div className="split-workspace">
-        <section className="workspace-left">
-          <div className="inline-stepper-bar">
-            <ol className="stepper stepper-icons" aria-label={t("coord.title")}>
-              {tabs.map((tab) => {
-                const active = activeTab === tab.id;
-                return (
-                  <li key={tab.id} className="stepper-item">
-                    <button
-                      type="button"
-                      className={`stepper-icon-btn ${active ? "is-active" : ""}`}
-                      title={tab.label}
-                      aria-label={tab.label}
-                      aria-current={active ? "page" : undefined}
-                      onClick={() => setActiveTab(tab.id)}
-                    >
-                      {tab.icon}
-                      <span className="stepper-btn-label">{tab.label}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ol>
-          </div>
+      <div className="ops-workspace">
+        <header className="ops-header">
+          <h1 className="apple-heading" style={{ margin: 0 }}>
+            <span className="apple-heading-strong">{t("coord.title")}</span>
+            <span className="apple-heading-muted">{subtitleText}</span>
+          </h1>
+        </header>
 
-          {activeTab === "schedule" && (
-            <div className="ops-workspace">
-              <header className="ops-header">
-                <h1 className="apple-heading" style={{ margin: 0 }}>
-                  <span className="apple-heading-strong">{t("coord.title")}</span>
-                  <span className="apple-heading-muted">{subtitleText}</span>
-                </h1>
-                <button
-                  type="button"
-                  className="btn-cta-primary"
-                  style={{ height: "38px", padding: "0 1rem" }}
-                  onClick={() => setActiveTab("assign")}
-                >
-                  <svg
-                    width="15"
-                    height="15"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <line x1="12" y1="5" x2="12" y2="19" />
-                    <line x1="5" y1="12" x2="19" y2="12" />
-                  </svg>
-                  <span>{t("coord.assignBtn")}</span>
-                </button>
-              </header>
-
-              <div className="apple-status-strip" style={{ margin: "-0.75rem 0 0" }}>
-                <span className="apple-strip-item">
-                  <span>{t("coord.weekTag", { tag: weekTag })}</span>
+        <div className="coord-planner-layout">
+          {/* Left: Weekly Calendar Grid */}
+          <section
+            className="cal-card"
+            aria-label={t("coord.weeklyCoverageAria")}
+          >
+            <div className="cal-header-row">
+              <div className="cal-title-group">
+                <span className="ops-cell-primary">
+                  {selectedLabObj?.name || labId}
                 </span>
-                <span className="apple-strip-sep" aria-hidden="true" />
-                <span className="apple-strip-item" id="coord-shift-count">
-                  <span>
-                    {filteredShifts.length}{" "}
-                    {filteredShifts.length === 1
+                <div className="cal-kpis" id="coord-shift-count">
+                  <span className="cal-kpi-pill">
+                    {calendarStats.count}{" "}
+                    {calendarStats.count === 1
                       ? t("coord.shiftSingular")
                       : t("coord.shiftPlural")}
                   </span>
-                </span>
+                  <span className="cal-kpi-pill">
+                    {t("coord.cal.hoursScheduled", {
+                      hours: calendarStats.hours,
+                    })}
+                  </span>
+                  <span
+                    className={`cal-kpi-pill${
+                      calendarStats.uncovered > 0 ? " is-warn" : ""
+                    }`}
+                  >
+                    {t("coord.cal.uncovered", {
+                      count: calendarStats.uncovered,
+                    })}
+                  </span>
+                </div>
               </div>
 
-              <section
-                className="ops-section"
-                aria-label={t("coord.weeklyCoverageAria")}
-              >
-                <div
-                  className="ops-filter-bar"
-                  role="tablist"
-                  aria-label={t("coord.filterAria")}
+              <div className="cal-week-nav">
+                <button
+                  type="button"
+                  className="cal-week-btn"
+                  aria-label={t("coord.cal.prevWeek")}
+                  onClick={() => setWeekOffset((w) => w - 1)}
                 >
-                  {[
-                    {
-                      id: "ALL",
-                      label: t("common.all"),
-                      count: shifts.length,
-                    },
-                    ...labs.map((l) => ({
-                      id: l.lab_id,
-                      label: tabLabels[l.lab_id] || l.name || l.lab_id,
-                      count: shifts.filter((s) => s.lab_id === l.lab_id).length,
-                    })),
-                  ].map((item) => {
-                    const active = labFilter === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className={`ops-filter-tab ${active ? "is-active" : ""}`}
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => setLabFilter(item.id)}
-                      >
-                        <span>{item.label}</span>
-                        <span className="ops-filter-count">{item.count}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {filteredShifts.length === 0 ? (
-                  <div id="coord-schedule-body" className="ops-empty">
-                    {t("coord.noShiftsFilter")}
-                  </div>
-                ) : (
-                  <div className="ops-table-wrap is-scrollable">
-                    <table className="ops-table">
-                      <thead>
-                        <tr>
-                          <th>{t("coord.table.dateTime")}</th>
-                          <th>{t("common.lab")}</th>
-                          <th>{t("common.assistant")}</th>
-                          <th>{t("coord.table.conditions")}</th>
-                        </tr>
-                      </thead>
-                      <tbody id="coord-schedule-body">
-                        {filteredShifts.map((shift) => {
-                          const asst = assistantById.get(shift.assistant_id);
-                          const assistantName = asst
-                            ? asst.full_name
-                            : shift.assistant_id;
-                          const shortDay =
-                            shortWeekdays[shift.weekday] ||
-                            shift.weekday_label.slice(0, 3);
-                          const labFriendly =
-                            tabLabels[shift.lab_id] ||
-                            labs.find((l) => l.lab_id === shift.lab_id)?.name ||
-                            shift.lab_id;
-                          const shiftStatusKey =
-                            SHIFT_STATUS_LABEL_KEYS[shift.status];
-                          const statusTone =
-                            shift.status === "COMPLETED"
-                              ? "is-open"
-                              : shift.status === "UNCOVERED"
-                                ? "is-danger"
-                                : "is-muted";
-
-                          return (
-                            <tr key={shift.shift_id}>
-                              <td className="nowrap">
-                                <span
-                                  className="ops-cell-primary"
-                                  style={{ fontVariantNumeric: "tabular-nums" }}
-                                >
-                                  {shortDay} {shift.day_date}
-                                </span>
-                                <span
-                                  className="ops-time"
-                                  style={{ marginLeft: "0.75rem" }}
-                                >
-                                  {shift.start_time}–{shift.end_time}
-                                </span>
-                              </td>
-                              <td className="nowrap">
-                                <span className="ops-cell-primary">
-                                  {labFriendly}
-                                </span>
-                              </td>
-                              <td>
-                                <span>{assistantName}</span>
-                              </td>
-                              <td>
-                                <div className="ops-inline-tags">
-                                  {shift.qualifies_for_surcharge && (
-                                    <span className="ops-tag is-accent">
-                                      {t("coord.surchargePill", {
-                                        pct: surchargePct,
-                                      })}
-                                    </span>
-                                  )}
-                                  {shift.accepted_outside_availability && (
-                                    <span className="ops-tag is-warn">
-                                      {t("coord.outsideAvailPill")}
-                                    </span>
-                                  )}
-                                  {shift.status &&
-                                    shift.status !== "SCHEDULED" && (
-                                      <span
-                                        className={`ops-status ${statusTone}`}
-                                      >
-                                        <span
-                                          className="ops-status-sq"
-                                          aria-hidden="true"
-                                        />
-                                        {shiftStatusKey
-                                          ? t(shiftStatusKey)
-                                          : shift.status}
-                                      </span>
-                                    )}
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
-            </div>
-          )}
-
-          {activeTab === "assign" && (
-            <div className="step-panel step1-vertical">
-              <div className="step1-stack">
-                <div className="apple-heading">
-                  <span className="apple-heading-strong">
-                    {t("coord.assignTitle")}
-                  </span>
-                  <span className="apple-heading-muted">
-                    {t("coord.assignDesc")}
-                  </span>
-                </div>
-
-                <form
-                  id="coord-assign-form"
-                  className="ops-form"
-                  style={{ gap: "1.35rem" }}
-                  noValidate
-                  onSubmit={(e) => void handleSubmit(e)}
+                  ‹
+                </button>
+                <span className="cal-week-label">
+                  {displayedWeekTag} · {weekRangeLabel}
+                </span>
+                <button
+                  type="button"
+                  className="cal-week-btn"
+                  aria-label={t("coord.cal.nextWeek")}
+                  onClick={() => setWeekOffset((w) => w + 1)}
                 >
-                  {/* Row 1: Laboratory & Assistant */}
-                  <div className="ops-field-row">
-                    <div className="ops-field">
-                      <label className="field-label" htmlFor="coord-form-lab">
-                        {t("common.laboratory")}
-                      </label>
-                      <select
-                        id="coord-form-lab"
-                        className="ops-select"
-                        value={labId}
-                        onChange={(e) => {
-                          setLabId(e.target.value);
-                          setInteracted(true);
-                          setServerError("");
-                        }}
-                        required
-                      >
-                        {labs.map((l) => (
-                          <option key={l.lab_id} value={l.lab_id}>
-                            {l.name} · {l.campus}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="ops-field">
-                      <label
-                        className="field-label"
-                        htmlFor="coord-form-assistant"
-                      >
-                        {t("common.assistant")}
-                      </label>
-                      <select
-                        id="coord-form-assistant"
-                        className="ops-select"
-                        value={assistantId}
-                        onChange={(e) => {
-                          setAssistantId(e.target.value);
-                          setInteracted(true);
-                          setServerError("");
-                        }}
-                        required
-                      >
-                        {assistants.map((a) => {
-                          const statusKey = STATUS_LABEL_KEYS[a.status];
-                          const inactiveNote =
-                            a.status !== "ACTIVE"
-                              ? ` · ${statusKey ? t(statusKey) : a.status}`
-                              : "";
-                          return (
-                            <option key={a.assistant_id} value={a.assistant_id}>
-                              {a.full_name} · Cat. {a.category}
-                              {inactiveNote}
-                            </option>
-                          );
-                        })}
-                      </select>
-                    </div>
-                  </div>
-
-                  {/* Row 2: Assistant Capacity & Availability (Apple Info Card) */}
-                  <div
-                    id="coord-assistant-context"
-                    className="apple-info-card"
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "0.75rem",
-                    }}
+                  ›
+                </button>
+                {weekOffset !== 0 && (
+                  <button
+                    type="button"
+                    className="cal-week-btn"
+                    onClick={() => setWeekOffset(0)}
                   >
-                    {!selectedAssistant ? (
-                      <div className="ops-hint">
-                        {t("coord.selectAssistantPrompt")}
-                      </div>
-                    ) : (
-                      <>
-                        <div className="ops-band-head">
-                          <div className="ops-inline-tags">
-                            <span className="ops-cell-primary">
-                              {selectedAssistant.full_name}
-                            </span>
-                            {selectedAssistant.status !== "ACTIVE" && (
-                              <span className="ops-tag is-danger">
-                                {STATUS_LABEL_KEYS[selectedAssistant.status]
-                                  ? t(
-                                      STATUS_LABEL_KEYS[
-                                        selectedAssistant.status
-                                      ]
-                                    )
-                                  : selectedAssistant.status}
+                    {t("coord.cal.thisWeek")}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="cal-controls-row">
+              <div
+                className="ops-filter-bar"
+                role="tablist"
+                aria-label={t("coord.filterAria")}
+              >
+                {labs.map((l) => {
+                  const active = labId === l.lab_id;
+                  return (
+                    <button
+                      key={l.lab_id}
+                      type="button"
+                      className={`ops-filter-tab ${active ? "is-active" : ""}`}
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        setLabId(l.lab_id);
+                        setInteracted(true);
+                        setServerError("");
+                      }}
+                    >
+                      <span>{tabLabels[l.lab_id] || l.name || l.lab_id}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="ops-hint">{t("coord.cal.clickSlotHint")}</span>
+            </div>
+
+            <div className="cal-scroll">
+              <div className="cal-grid">
+                <div className="cal-corner" />
+                {weekDays.map((dayIso, idx) => {
+                  const dt = parseUtcDate(dayIso);
+                  const isToday = dayIso === data.clock_date;
+                  return (
+                    <div
+                      key={dayIso}
+                      className={`cal-day-head${isToday ? " is-today" : ""}`}
+                    >
+                      <span className="cal-day-name">
+                        {shortWeekdays[idx] || ""}
+                      </span>
+                      <span className="cal-day-num">
+                        {dt ? dt.getUTCDate() : dayIso.slice(8)}
+                      </span>
+                    </div>
+                  );
+                })}
+
+                <div className="cal-hours-col">
+                  {CAL_HOURS.map((h) => (
+                    <div key={h} className="cal-hour-label">
+                      {String(h).padStart(2, "0")}:00
+                    </div>
+                  ))}
+                </div>
+
+                {weekDays.map((dayIso) => {
+                  const isToday = dayIso === data.clock_date;
+                  const dayLabShifts = calendarLabShifts.filter(
+                    (s) => s.day_date === dayIso
+                  );
+                  const dayOtherShifts = otherLabAssistantShifts.filter(
+                    (s) => s.day_date === dayIso
+                  );
+                  const minBound = CAL_START_HOUR * 60;
+                  const maxBound = CAL_END_HOUR * 60;
+
+                  return (
+                    <div
+                      key={dayIso}
+                      className={`cal-day-col${isToday ? " is-today" : ""}`}
+                    >
+                      {CAL_HOURS.map((h) => (
+                        <button
+                          key={h}
+                          type="button"
+                          className="cal-slot-btn"
+                          aria-label={`${dayIso} ${String(h).padStart(2, "0")}:00`}
+                          onClick={() => handleSlotClick(dayIso, h)}
+                        />
+                      ))}
+
+                      {dayOtherShifts.map((s) => {
+                        const sMin = parseTimeMinutes(s.start_time) ?? minBound;
+                        const eMin = parseTimeMinutes(s.end_time) ?? sMin + 60;
+                        const topPx =
+                          ((Math.max(minBound, sMin) - minBound) / 60) *
+                          CAL_ROW_PX;
+                        const heightPx = Math.max(
+                          22,
+                          ((Math.min(maxBound, eMin) -
+                            Math.max(minBound, sMin)) /
+                            60) *
+                            CAL_ROW_PX
+                        );
+                        const otherLabName =
+                          tabLabels[s.lab_id] ||
+                          labs.find((l) => l.lab_id === s.lab_id)?.name ||
+                          s.lab_id;
+                        return (
+                          <div
+                            key={`other-${s.shift_id}`}
+                            className="cal-block is-other-lab"
+                            style={{ top: `${topPx}px`, height: `${heightPx}px` }}
+                          >
+                            <div className="cal-block-head">
+                              <span>
+                                {s.start_time}–{s.end_time}
                               </span>
-                            )}
+                            </div>
+                            <span className="cal-block-sub">{otherLabName}</span>
                           </div>
-                          <span className="ops-kv-val">
-                            {formatHours(assigned)} / {formatHours(cap)} h
+                        );
+                      })}
+
+                      {dayLabShifts.map((s) => {
+                        const sMin = parseTimeMinutes(s.start_time) ?? minBound;
+                        const eMin = parseTimeMinutes(s.end_time) ?? sMin + 60;
+                        const topPx =
+                          ((Math.max(minBound, sMin) - minBound) / 60) *
+                          CAL_ROW_PX;
+                        const heightPx = Math.max(
+                          22,
+                          ((Math.min(maxBound, eMin) -
+                            Math.max(minBound, sMin)) /
+                            60) *
+                            CAL_ROW_PX
+                        );
+                        const asst = assistantById.get(s.assistant_id);
+                        const asstShort = asst
+                          ? shortAssistantName(asst.full_name)
+                          : s.assistant_id;
+                        const blockClass =
+                          s.status === "UNCOVERED"
+                            ? "is-uncovered"
+                            : s.qualifies_for_surcharge
+                              ? "is-surcharge"
+                              : "is-shift";
+                        return (
+                          <div
+                            key={s.shift_id}
+                            className={`cal-block ${blockClass}`}
+                            style={{ top: `${topPx}px`, height: `${heightPx}px` }}
+                            title={
+                              s.qualifies_for_surcharge
+                                ? `+${surchargePct}%`
+                                : undefined
+                            }
+                          >
+                            <div className="cal-block-head">
+                              <span>
+                                {s.start_time}–{s.end_time}
+                              </span>
+                              {s.qualifies_for_surcharge && (
+                                <span aria-hidden="true">☾</span>
+                              )}
+                            </div>
+                            <span className="cal-block-sub">{asstShort}</span>
+                          </div>
+                        );
+                      })}
+
+                      {ghostBlock && ghostBlock.dayDate === dayIso && (
+                        <div
+                          className="cal-block is-ghost"
+                          style={{
+                            top: `${ghostBlock.topPx}px`,
+                            height: `${ghostBlock.heightPx}px`,
+                          }}
+                        >
+                          <div className="cal-block-head">
+                            <span>
+                              {ghostBlock.startTime}–{ghostBlock.endTime}
+                            </span>
+                          </div>
+                          <span className="cal-block-sub">
+                            {selectedAssistant
+                              ? shortAssistantName(selectedAssistant.full_name)
+                              : ""}
                           </span>
                         </div>
-
-                        <div
-                          className="ops-progress-track"
-                          role="progressbar"
-                          aria-valuemin={0}
-                          aria-valuemax={cap}
-                          aria-valuenow={
-                            validation.slotHours > 0 ? projected : assigned
-                          }
-                          aria-label={t("coord.progressAria")}
-                        >
-                          <div
-                            className={`ops-progress-fill ${fillClass}`}
-                            style={{
-                              width: `${(validation.slotHours > 0 && cap > 0
-                                ? Math.min(100, (projected / cap) * 100)
-                                : pct
-                              ).toFixed(1)}%`,
-                            }}
-                          />
-                        </div>
-
-                        <div className="ops-hint">
-                          {validation.slotHours > 0
-                            ? t("coord.progressWithShift", {
-                                tag: formatWeekTag(validation.targetWeek),
-                                proj: formatHours(projected),
-                                cap: formatHours(cap),
-                              })
-                            : t("coord.progressAssigned", {
-                                tag: formatWeekTag(validation.targetWeek),
-                              })}
-                        </div>
-
-                        <div
-                          className="ops-band-label"
-                          style={{ marginTop: "0.15rem" }}
-                        >
-                          {t("coord.availLabel")}
-                        </div>
-                        <div className="ops-slot-list">
-                          {(selectedAssistant.availability || []).length > 0 ? (
-                            selectedAssistant.availability.map(
-                              (block, index) => {
-                                const shortDay =
-                                  shortWeekdays[block.weekday] ||
-                                  block.weekday_label.slice(0, 3);
-                                const matchClass =
-                                  block.lab_id === labId ? "is-lab-match" : "";
-                                const blockLabLabel =
-                                  tabLabels[block.lab_id] || block.lab_id;
-                                return (
-                                  <button
-                                    key={`${block.lab_id}-${block.weekday}-${index}`}
-                                    type="button"
-                                    className={`ops-slot-btn ${matchClass}`}
-                                    title={t("coord.availTooltip", {
-                                      day:
-                                        fullWeekdays[block.weekday] ||
-                                        block.weekday_label,
-                                    })}
-                                    onClick={() => {
-                                      const targetDate = nextDateForWeekday(
-                                        block.weekday,
-                                        data.clock_date
-                                      );
-                                      setDayDate(targetDate);
-                                      setStartTime(block.start_time);
-                                      setEndTime(block.end_time);
-                                      setInteracted(true);
-                                      setServerError("");
-                                    }}
-                                  >
-                                    <span>
-                                      {shortDay} {block.start_time}–
-                                      {block.end_time}
-                                    </span>
-                                    <span className="ops-slot-lab">
-                                      {blockLabLabel}
-                                    </span>
-                                  </button>
-                                );
-                              }
-                            )
-                          ) : (
-                            <span className="ops-hint">
-                              {t("coord.noAvail")}
-                            </span>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
-
-                  {/* Row 3: Date + Start + End on one clean horizontal line */}
-                  <div className="ops-field-row-3">
-                    <div className="ops-field">
-                      <label className="field-label" htmlFor="coord-form-date">
-                        {t("coord.shiftDate")}
-                      </label>
-                      <input
-                        type="date"
-                        id="coord-form-date"
-                        className="ops-input"
-                        value={dayDate}
-                        onChange={(e) => {
-                          setDayDate(e.target.value);
-                          setInteracted(true);
-                          setServerError("");
-                        }}
-                        required
-                      />
+                      )}
                     </div>
-                    <div className="ops-field">
-                      <label className="field-label" htmlFor="coord-form-start">
-                        {t("coord.start")}
-                      </label>
-                      <input
-                        type="time"
-                        id="coord-form-start"
-                        className="ops-input"
-                        value={startTime}
-                        onChange={(e) => {
-                          setStartTime(e.target.value);
-                          setInteracted(true);
-                          setServerError("");
-                        }}
-                        required
-                      />
-                    </div>
-                    <div className="ops-field">
-                      <label className="field-label" htmlFor="coord-form-end">
-                        {t("coord.end")}
-                      </label>
-                      <input
-                        type="time"
-                        id="coord-form-end"
-                        className="ops-input"
-                        value={endTime}
-                        onChange={(e) => {
-                          setEndTime(e.target.value);
-                          setInteracted(true);
-                          setServerError("");
-                        }}
-                        required
-                      />
-                    </div>
-                  </div>
-
-                  {/* Row 4: Validation & Override */}
-                  <div
-                    id="coord-validation-area"
-                    aria-live="polite"
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "0.5rem",
-                    }}
-                  >
-                    {serverError && (
-                      <div className="ops-callout is-error" role="alert">
-                        {serverError}
-                      </div>
-                    )}
-                    {interacted && validation.errors.length > 0
-                      ? validation.errors.map((msg) => (
-                          <div
-                            key={msg}
-                            className="ops-callout is-error"
-                            role="status"
-                          >
-                            {msg}
-                          </div>
-                        ))
-                      : validation.hints.map((hint) => (
-                          <div
-                            key={hint.text}
-                            className={`ops-callout ${
-                              hint.kind === "warn" ? "is-warn" : "is-ok"
-                            }`}
-                          >
-                            {hint.text}
-                          </div>
-                        ))}
-                  </div>
-
-                  <details
-                    id="coord-advanced-disclosure"
-                    className="ops-disclosure-inline"
-                    open={override}
-                  >
-                    <summary>{t("coord.advanced")}</summary>
-                    <label
-                      className="ops-check-row"
-                      htmlFor="coord-form-override"
-                    >
-                      <input
-                        type="checkbox"
-                        id="coord-form-override"
-                        checked={override}
-                        onChange={(e) => {
-                          setOverride(e.target.checked);
-                          setInteracted(true);
-                          setServerError("");
-                        }}
-                      />
-                      <span>{t("coord.overrideLabel")}</span>
-                    </label>
-                  </details>
-
-                  {/* Student-Style Footer */}
-                  <div className="step-panel-footer step-footer-between">
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      onClick={() => setActiveTab("schedule")}
-                    >
-                      ← {t("coord.weeklyCoverage")}
-                    </button>
-                    <button
-                      type="submit"
-                      id="coord-submit-btn"
-                      className="btn-cta-primary"
-                      disabled={
-                        submitting ||
-                        (interacted && validation.errors.length > 0)
-                      }
-                    >
-                      <span id="coord-submit-label">
-                        {submitting
-                          ? t("coord.assigning")
-                          : t("coord.assignBtn")}
-                      </span>
-                    </button>
-                  </div>
-                </form>
+                  );
+                })}
               </div>
             </div>
-          )}
-        </section>
+
+            <div className="cal-legend">
+              <span className="cal-legend-item">
+                <span className="cal-legend-swatch is-shift" />
+                <span>{t("coord.cal.legendShift")}</span>
+              </span>
+              <span className="cal-legend-item">
+                <span className="cal-legend-swatch is-surcharge" />
+                <span>{t("coord.cal.legendSurcharge")}</span>
+              </span>
+              <span className="cal-legend-item">
+                <span className="cal-legend-swatch is-other-lab" />
+                <span>{t("coord.cal.legendOtherLab")}</span>
+              </span>
+              <span className="cal-legend-item">
+                <span className="cal-legend-swatch is-uncovered" />
+                <span>{t("coord.cal.legendUncovered")}</span>
+              </span>
+              <span className="cal-legend-item">
+                <span className="cal-legend-swatch is-ghost" />
+                <span>{t("coord.cal.legendDraft")}</span>
+              </span>
+            </div>
+          </section>
+
+          {/* Right: Assign Shift Panel */}
+          <aside className="coord-assign-card">
+            <div className="apple-heading" style={{ margin: 0 }}>
+              <span className="apple-heading-strong" style={{ fontSize: "1.08rem" }}>
+                {t("coord.assignTitle")}
+              </span>
+            </div>
+
+            <form
+              id="coord-assign-form"
+              className="ops-form"
+              style={{ gap: "1rem" }}
+              noValidate
+              onSubmit={(e) => void handleSubmit(e)}
+            >
+              <div className="ops-field">
+                <label className="field-label" htmlFor="coord-form-lab">
+                  {t("common.laboratory")}
+                </label>
+                <select
+                  id="coord-form-lab"
+                  className="ops-select"
+                  value={labId}
+                  disabled={isLabCoord}
+                  onChange={(e) => {
+                    setLabId(e.target.value);
+                    setInteracted(true);
+                    setServerError("");
+                  }}
+                  required
+                >
+                  {selectableLabs.map((l) => (
+                    <option key={l.lab_id} value={l.lab_id}>
+                      {l.name} · {l.campus}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="ops-field">
+                <label
+                  className="field-label"
+                  htmlFor="coord-form-assistant"
+                >
+                  {t("common.assistant")}
+                </label>
+                <select
+                  id="coord-form-assistant"
+                  className="ops-select"
+                  value={assistantId}
+                  onChange={(e) => {
+                    setAssistantId(e.target.value);
+                    setInteracted(true);
+                    setServerError("");
+                  }}
+                  required
+                >
+                  {assistants.map((a) => {
+                    const statusKey = STATUS_LABEL_KEYS[a.status];
+                    const inactiveNote =
+                      a.status !== "ACTIVE"
+                        ? ` · ${statusKey ? t(statusKey) : a.status}`
+                        : "";
+                    return (
+                      <option key={a.assistant_id} value={a.assistant_id}>
+                        {a.full_name} · Cat. {a.category}
+                        {inactiveNote}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              <div
+                id="coord-assistant-context"
+                className="apple-info-card"
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "0.6rem",
+                  padding: "0.85rem 0.95rem",
+                }}
+              >
+                {!selectedAssistant ? (
+                  <div className="ops-hint">
+                    {t("coord.selectAssistantPrompt")}
+                  </div>
+                ) : (
+                  <>
+                    <div className="ops-band-head">
+                      <div className="ops-inline-tags">
+                        <span className="ops-cell-primary">
+                          {selectedAssistant.full_name}
+                        </span>
+                        {selectedAssistant.status !== "ACTIVE" && (
+                          <span className="ops-tag is-danger">
+                            {STATUS_LABEL_KEYS[selectedAssistant.status]
+                              ? t(
+                                  STATUS_LABEL_KEYS[selectedAssistant.status]
+                                )
+                              : selectedAssistant.status}
+                          </span>
+                        )}
+                      </div>
+                      <span className="ops-kv-val">
+                        {formatHours(assigned)} / {formatHours(cap)} h
+                      </span>
+                    </div>
+
+                    <div
+                      className="ops-progress-track"
+                      role="progressbar"
+                      aria-valuemin={0}
+                      aria-valuemax={cap}
+                      aria-valuenow={
+                        validation.slotHours > 0 ? projected : assigned
+                      }
+                      aria-label={t("coord.progressAria")}
+                    >
+                      <div
+                        className={`ops-progress-fill ${fillClass}`}
+                        style={{
+                          width: `${(validation.slotHours > 0 && cap > 0
+                            ? Math.min(100, (projected / cap) * 100)
+                            : pct
+                          ).toFixed(1)}%`,
+                        }}
+                      />
+                    </div>
+
+                    <div className="ops-hint">
+                      {validation.slotHours > 0
+                        ? t("coord.progressWithShift", {
+                            tag: formatWeekTag(validation.targetWeek),
+                            proj: formatHours(projected),
+                            cap: formatHours(cap),
+                          })
+                        : t("coord.progressAssigned", {
+                            tag: formatWeekTag(validation.targetWeek),
+                          })}
+                    </div>
+
+                    <div className="ops-band-label">{t("coord.availLabel")}</div>
+                    <div className="ops-slot-list">
+                      {(selectedAssistant.availability || []).length > 0 ? (
+                        selectedAssistant.availability.map((block, index) => {
+                          const shortDay =
+                            shortWeekdays[block.weekday] ||
+                            block.weekday_label.slice(0, 3);
+                          const matchClass =
+                            block.lab_id === labId ? "is-lab-match" : "";
+                          const blockLabLabel =
+                            tabLabels[block.lab_id] || block.lab_id;
+                          return (
+                            <button
+                              key={`${block.lab_id}-${block.weekday}-${index}`}
+                              type="button"
+                              className={`ops-slot-btn ${matchClass}`}
+                              title={t("coord.availTooltip", {
+                                day:
+                                  fullWeekdays[block.weekday] ||
+                                  block.weekday_label,
+                              })}
+                              onClick={() => {
+                                const targetDate = nextDateForWeekday(
+                                  block.weekday,
+                                  displayedMonday
+                                );
+                                setDayDate(targetDate);
+                                setStartTime(block.start_time);
+                                setEndTime(block.end_time);
+                                setInteracted(true);
+                                setServerError("");
+                              }}
+                            >
+                              <span>
+                                {shortDay} {block.start_time}–{block.end_time}
+                              </span>
+                              <span className="ops-slot-lab">
+                                {blockLabLabel}
+                              </span>
+                            </button>
+                          );
+                        })
+                      ) : (
+                        <span className="ops-hint">{t("coord.noAvail")}</span>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="ops-field-row-3">
+                <div className="ops-field">
+                  <label className="field-label" htmlFor="coord-form-date">
+                    {t("coord.shiftDate")}
+                  </label>
+                  <input
+                    type="date"
+                    id="coord-form-date"
+                    className="ops-input"
+                    value={dayDate}
+                    onChange={(e) => {
+                      setDayDate(e.target.value);
+                      setInteracted(true);
+                      setServerError("");
+                    }}
+                    required
+                  />
+                </div>
+                <div className="ops-field">
+                  <label className="field-label" htmlFor="coord-form-start">
+                    {t("coord.start")}
+                  </label>
+                  <select
+                    id="coord-form-start"
+                    className="ops-select"
+                    value={startTime}
+                    onChange={(e) => {
+                      setStartTime(e.target.value);
+                      setInteracted(true);
+                      setServerError("");
+                    }}
+                    required
+                  >
+                    {!START_TIME_OPTIONS.includes(startTime) && (
+                      <option value={startTime}>{startTime}</option>
+                    )}
+                    {START_TIME_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="ops-field">
+                  <label className="field-label" htmlFor="coord-form-end">
+                    {t("coord.end")}
+                  </label>
+                  <select
+                    id="coord-form-end"
+                    className="ops-select"
+                    value={endTime}
+                    onChange={(e) => {
+                      setEndTime(e.target.value);
+                      setInteracted(true);
+                      setServerError("");
+                    }}
+                    required
+                  >
+                    {!END_TIME_OPTIONS.includes(endTime) && (
+                      <option value={endTime}>{endTime}</option>
+                    )}
+                    {END_TIME_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div
+                id="coord-validation-area"
+                className="coord-inline-checks"
+                aria-live="polite"
+              >
+                {serverError && (
+                  <div className="coord-inline-item is-error" role="alert">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <circle cx="12" cy="12" r="10" />
+                      <line x1="12" y1="8" x2="12" y2="12" />
+                      <line x1="12" y1="16" x2="12.01" y2="16" />
+                    </svg>
+                    <span>{serverError}</span>
+                  </div>
+                )}
+                {interacted && validation.errors.length > 0
+                  ? validation.errors.map((msg) => (
+                      <div
+                        key={msg}
+                        className="coord-inline-item is-error"
+                        role="status"
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <circle cx="12" cy="12" r="10" />
+                          <line x1="15" y1="9" x2="9" y2="15" />
+                          <line x1="9" y1="9" x2="15" y2="15" />
+                        </svg>
+                        <span>{msg}</span>
+                      </div>
+                    ))
+                  : validation.hints.map((hint) => (
+                      <div
+                        key={hint.text}
+                        className={`coord-inline-item ${
+                          hint.kind === "warn" ? "is-info" : "is-ok"
+                        }`}
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <polyline points="20 6 9 17 4 12" />
+                        </svg>
+                        <span>{hint.text}</span>
+                      </div>
+                    ))}
+              </div>
+
+              <details
+                id="coord-advanced-disclosure"
+                className="ops-disclosure-inline"
+                open={showAdvanced || override}
+                onToggle={(e) => setShowAdvanced(e.currentTarget.open)}
+              >
+                <summary>{t("coord.advanced")}</summary>
+                <label
+                  className="ops-check-row"
+                  htmlFor="coord-form-override"
+                >
+                  <input
+                    type="checkbox"
+                    id="coord-form-override"
+                    checked={override}
+                    onChange={(e) => {
+                      setOverride(e.target.checked);
+                      setInteracted(true);
+                      setServerError("");
+                    }}
+                  />
+                  <span>{t("coord.overrideLabel")}</span>
+                </label>
+              </details>
+
+              <button
+                type="submit"
+                id="coord-submit-btn"
+                className="btn-cta-primary"
+                style={{ width: "100%", justifyContent: "center" }}
+                disabled={
+                  submitting ||
+                  (interacted && validation.errors.length > 0)
+                }
+              >
+                <span id="coord-submit-label">
+                  {submitting ? t("coord.assigning") : t("coord.assignBtn")}
+                </span>
+              </button>
+            </form>
+          </aside>
+        </div>
       </div>
     </div>
   );
