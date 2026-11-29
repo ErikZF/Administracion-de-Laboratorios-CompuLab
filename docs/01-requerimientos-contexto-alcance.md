@@ -15,12 +15,14 @@ CompuLab ordena cuatro procesos: reclutamiento, horario, uso de máquinas y pago
 
 El enunciado no da nombres ni cantidades de máquinas. Para la semilla de datos (`src/compulab/web/seed.py`) usamos estos valores; los identificadores se usan en todo el documento.
 
-| ID | Laboratorio | Campus | Máquinas |
-| :--- | :--- | :--- | :---: |
-| `LAB-C1` | Laboratorio 1 (B3-101) | Campus Central Cartago | 24 |
-| `LAB-C2` | Laboratorio 2 (B3-102) | Campus Central Cartago | 20 |
-| `LAB-SJ1` | Laboratorio 3 (Edificio A-201) | Centro Académico San José | 18 |
-| `LAB-SJ2` | Laboratorio 4 (Edificio A-202) | Centro Académico San José | 32 |
+| ID | Nombre en la interfaz | Nombre interno (`seed.py`) | Campus / Sede | Máquinas |
+| :--- | :--- | :--- | :--- | :---: |
+| `LAB-C1` | **Lab Rojo** (`B3`) | Laboratorio 1 (B3-101) | Cartago | 24 |
+| `LAB-C2` | **Lab Azul** (`B3`) | Laboratorio 2 (B3-102) | Cartago | 20 |
+| `LAB-SJ1` | **Laboratorio Computación** | Laboratorio 3 (Edificio A-201) | San Carlos | 18 |
+| `LAB-SJ2` | **Tierra Media** (`B3`) | Laboratorio 4 (Edificio A-202) | Cartago | 32 |
+
+Los horarios regulares de operación cubren **lunes a viernes de 07:00 a 21:00**; los **sábados y domingos permanecen cerrados** y bloqueados en la programación.
 
 ### 1.2 Actores
 

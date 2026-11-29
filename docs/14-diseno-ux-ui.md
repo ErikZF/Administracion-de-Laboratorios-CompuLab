@@ -22,7 +22,7 @@ La interfaz es una SPA en React 19 y TypeScript (`frontend/src/`) que Flask sirv
 
 El flujo tiene tres pasos con un resumen fijo a un lado (abajo en móvil):
 
-1. **Laboratorio y horario.** Tarjetas de laboratorio con estado "abierto" o "cerrado" ahora. Una tira de siete días donde los días sin turnos aparecen rayados. Una línea de tiempo del día con las franjas abiertas marcadas; solo se pueden elegir horas dentro de ellas, y las duraciones que pasarían de 2 h o del tope semanal están deshabilitadas con el motivo.
+1. **Laboratorio y horario.** Selector de laboratorio con estado "abierto" o "cerrado" ahora (`Lab Rojo`, `Lab Azul`, `Tierra Media` y `Laboratorio Computación`). Selector de fecha que bloquea sábados y domingos (operación lunes a viernes, 07:00–21:00) y avanza al siguiente día hábil si la fecha actual cae en fin de semana. Barra interactiva de horario del día (arrastrable y redimensionable en bloques de 30 min, máx. 2 h) que solo habilita franjas cubiertas por turnos programados.
 2. **Estación.** El plano del laboratorio (`LabFloorplan.tsx`) muestra cada máquina como disponible, su elección, reservada o fuera de servicio. Cada estado combina color, ícono y nombre accesible, así que no depende del color (WCAG 1.4.1).
 3. **Confirmar.** Una lista de verificación en vivo repite las reglas con su estado (cumple o no) antes del botón.
 
@@ -50,7 +50,7 @@ Objetivos táctiles de 40 a 56 px (WCAG 2.5.5 es AAA; lo tomamos como referencia
 - Indicador de horas contra el tope semanal con texto descriptivo.
 - Chips con los bloques de disponibilidad declarados. Si el bloque está fuera, aparece una casilla explícita en la que el coordinador confirma que el asistente aceptó cubrir ese horario fuera de su disponibilidad declarada (CU04-POS-3).
 - Lista de verificación: permiso, activo, traslape (nombra el turno en conflicto), tope y disponibilidad.
-- Aviso cuando el turno empieza a las 18:00 o después o en fin de semana, porque se pagará con recargo.
+- Aviso cuando el turno empieza a las 18:00 o después por recargo nocturno; los sábados y domingos quedan bloqueados en el calendario semanal y en la validación del formulario (operación lunes a viernes).
 - El coordinador de laboratorio solo ve su laboratorio; el de soporte tiene un selector con los cuatro.
 - En móvil, el calendario pasa a una agenda por día.
 
@@ -86,7 +86,7 @@ Heurísticas: N1, N5, N6, N7 (el coordinador de soporte cambia de laboratorio si
 - Recorridos completos de los tres casos de uso y del asistente en la puerta sin errores en la consola del navegador.
 - Recorrido solo con teclado en las cinco vistas.
 - Revisión de contraste de textos, bordes de controles y estados en ambos temas.
-- Tamaño del bundle: unos 115 KB de JavaScript y 10 KB de CSS comprimidos con gzip.
+- Tamaño del bundle: unos 110 KB de JavaScript y 24 KB de CSS comprimidos con gzip.
 
 No hicimos pruebas con usuarios reales ni con lector de pantalla completo; quedan como trabajo pendiente.
 
