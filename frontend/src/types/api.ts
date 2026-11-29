@@ -181,15 +181,6 @@ export interface AttendanceRecordDTO {
   iso_week: IsoWeekTuple;
 }
 
-export interface TariffPolicyDTO {
-  policy_id: string;
-  effective_from: IsoDateString;
-  rate_cat_a: number;
-  rate_cat_b: number;
-  surcharge_percent: number;
-  currency: string;
-}
-
 export interface PayrollLineDTO {
   assistant_id: string;
   assistant_name: string;
@@ -197,10 +188,6 @@ export interface PayrollLineDTO {
   regular_hours: number;
   surcharge_hours: number;
   unpaid_excess_hours: number;
-  base_rate: number;
-  surcharge_rate: number;
-  total_pay: number;
-  currency: string;
 }
 
 export interface ClosureDTO {
@@ -209,9 +196,6 @@ export interface ClosureDTO {
   period: string; // "YYYY-MM"
   closed_at: IsoDateTimeString;
   closed_by: string;
-  tariff_policy_id: string;
-  total_payout: number;
-  currency: string;
   total_excess_hours: number;
   export_reference: string;
   filename: string;
@@ -269,7 +253,6 @@ export interface StateSnapshotResponse {
   machines: MachineDTO[];
   reservations: ReservationDTO[];
   attendance_records: AttendanceRecordDTO[];
-  tariff_policy: TariffPolicyDTO | null;
   closures: ClosureDTO[];
   notifications: NotificationDTO[];
   metrics: StateMetricsDTO;

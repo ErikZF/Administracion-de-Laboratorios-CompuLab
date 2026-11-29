@@ -379,7 +379,7 @@ function evaluateShiftPreValidation(
       }
     }
 
-    const surchargePct = data.tariff_policy?.surcharge_percent ?? 25;
+    const surchargePct = 25;
     const isSurcharge = startMin >= 18 * 60 || weekday >= 5;
     if (errors.length === 0) {
       if (isSurcharge) {
@@ -694,7 +694,7 @@ export function CoordinatorView({
       }`
     : t("coord.subtitleFallback");
 
-  const surchargePct = formatHours(data.tariff_policy?.surcharge_percent ?? 25);
+  const surchargePct = formatHours(25);
   const tabLabels = COORD_TAB_LABELS_BY_LANG[lang];
   const shortWeekdays = SHORT_WEEKDAYS_MON_FIRST[lang];
   const fullWeekdays = FULL_WEEKDAYS_MON_FIRST[lang];

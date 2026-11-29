@@ -5,7 +5,6 @@ import { useLanguage } from "../i18n/LanguageContext";
 import type { TranslateFn } from "../i18n/translations";
 import type { ClosureDTO, StateSnapshotResponse } from "../types/api";
 import {
-  formatCRC,
   getLabCampusLabel,
   getLabDisplayName,
 } from "../utils/format";
@@ -127,17 +126,6 @@ function validateClosureInputs(
     };
   }
 
-  if (!state.tariff_policy) {
-    return {
-      valid: false,
-      canClose: false,
-      kind: "error",
-      parsed,
-      existingClosure: null,
-      message: t("sup.val.noTariff"),
-    };
-  }
-
   return {
     valid: true,
     canClose: true,
@@ -184,8 +172,6 @@ export function SupportView({
   const labs = data.labs || [];
   const closures = data.closures || [];
   const metrics = data.metrics;
-  const tariff = data.tariff_policy || null;
-
   const coordinators = useMemo(
     () =>
       [...(data.coordinators || [])].sort((a, b) => {
@@ -250,9 +236,17 @@ export function SupportView({
       });
       setIsSubmitting(false);
       await onRefresh();
-      const totalStr = response?.closure
-        ? ` · ${formatCRC(response.closure.total_payout)}`
-        : "";
+      const totalHours = response?.closure
+        ? response.closure.lines.reduce(
+            (acc, l) =>
+              acc +
+              Number(l.regular_hours || 0) +
+              Number(l.surcharge_hours || 0),
+            0
+          )
+        : null;
+      const totalStr =
+        totalHours !== null ? ` · ${totalHours.toFixed(2)} h` : "";
       onToast(
         t("sup.toast.closed", {
           period: validation.parsed.period,
@@ -273,8 +267,8 @@ export function SupportView({
   const opsTabLabel = isEs ? "Laboratorios" : "Labs";
   const payrollTabLabel = isEs ? "Cierre mensual" : "Monthly Close";
   const payrollSub = isEs
-    ? "Planilla y exportación CSV."
-    : "Payroll and CSV export.";
+    ? "Consolidación de asistencia y exportación CSV."
+    : "Attendance consolidation and CSV export.";
 
   const tabs = [
     {
@@ -376,7 +370,7 @@ export function SupportView({
                 <th className="is-num">{t("sup.table.total")}</th>
               </tr>
             </thead>
-            <tbody>
+              <tbody>
               {lines.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="ops-empty">
@@ -384,31 +378,36 @@ export function SupportView({
                   </td>
                 </tr>
               ) : (
-                lines.map((line) => (
-                  <tr key={line.assistant_id}>
-                    <td>
-                      <div className="ops-cell-primary">
-                        {line.assistant_name}
-                      </div>
-                      <div className="ops-cell-sub">{line.assistant_id}</div>
-                    </td>
-                    <td>
-                      <span className="ops-tag">Cat. {line.category}</span>
-                    </td>
-                    <td className="is-num">
-                      {Number(line.regular_hours || 0).toFixed(2)} h
-                    </td>
-                    <td className="is-num">
-                      {Number(line.surcharge_hours || 0).toFixed(2)} h
-                    </td>
-                    <td className="is-num">
-                      {Number(line.unpaid_excess_hours || 0).toFixed(2)} h
-                    </td>
-                    <td className="is-num ops-cell-primary">
-                      {formatCRC(line.total_pay)}
-                    </td>
-                  </tr>
-                ))
+                lines.map((line) => {
+                  const totalHours =
+                    Number(line.regular_hours || 0) +
+                    Number(line.surcharge_hours || 0);
+                  return (
+                    <tr key={line.assistant_id}>
+                      <td>
+                        <div className="ops-cell-primary">
+                          {line.assistant_name}
+                        </div>
+                        <div className="ops-cell-sub">{line.assistant_id}</div>
+                      </td>
+                      <td>
+                        <span className="ops-tag">Cat. {line.category}</span>
+                      </td>
+                      <td className="is-num">
+                        {Number(line.regular_hours || 0).toFixed(2)} h
+                      </td>
+                      <td className="is-num">
+                        {Number(line.surcharge_hours || 0).toFixed(2)} h
+                      </td>
+                      <td className="is-num">
+                        {Number(line.unpaid_excess_hours || 0).toFixed(2)} h
+                      </td>
+                      <td className="is-num ops-cell-primary">
+                        {totalHours.toFixed(2)} h
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
             <tfoot>
@@ -419,7 +418,9 @@ export function SupportView({
                 <td className="is-num">
                   {Number(closure.total_excess_hours || 0).toFixed(2)} h
                 </td>
-                <td className="is-num">{formatCRC(closure.total_payout)}</td>
+                <td className="is-num">
+                  {(totalRegular + totalSurcharge).toFixed(2)} h
+                </td>
               </tr>
             </tfoot>
           </table>
@@ -729,64 +730,6 @@ export function SupportView({
                   </span>
                   <span className="apple-heading-muted">{payrollSub}</span>
                 </div>
-
-                {/* Compact Tariff Info Card (Matches Student Step 3) */}
-                {tariff ? (
-                  <div
-                    className="apple-info-card"
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "0.65rem",
-                    }}
-                  >
-                    <div className="ops-band-head">
-                      <span className="ops-band-label">
-                        {t("sup.tariffTitle")}
-                      </span>
-                      <span className="ops-tag">{tariff.policy_id}</span>
-                    </div>
-                    <div
-                      className="ops-kv-grid"
-                      style={{
-                        gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-                      }}
-                    >
-                      <div>
-                        <div className="ops-kv-key">Cat. A</div>
-                        <div className="ops-kv-val">
-                          {formatCRC(tariff.rate_cat_a)}/h
-                        </div>
-                      </div>
-                      <div>
-                        <div className="ops-kv-key">Cat. B</div>
-                        <div className="ops-kv-val">
-                          {formatCRC(tariff.rate_cat_b)}/h
-                        </div>
-                      </div>
-                      <div>
-                        <div className="ops-kv-key">
-                          {isEs ? "Recargo" : "Surcharge"}
-                        </div>
-                        <div className="ops-kv-val">
-                          +{Number(tariff.surcharge_percent || 0).toFixed(0)}%
-                        </div>
-                      </div>
-                      <div>
-                        <div className="ops-kv-key">
-                          {t("sup.tariffEffective")}
-                        </div>
-                        <div className="ops-kv-val">
-                          {tariff.effective_from}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="ops-callout is-error">
-                    {t("sup.noTariff")}
-                  </div>
-                )}
 
                 {/* Clean Closure Form */}
                 <form
