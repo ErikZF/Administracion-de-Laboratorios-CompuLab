@@ -521,19 +521,16 @@ COVERAGE_PERSONAS: dict[str, tuple[_CoveragePersona, ...]] = {
 }
 
 # Opening hours, split into shift blocks: Monday-Friday 07:00-21:00, Saturday
-# 08:00-14:00, Sunday closed. 76 h per lab and week; five assistants with a 20 h
+# and Sunday closed. 70 h per lab and week; five assistants with a 20 h
 # cap (100 h) can always cover it.
 COVERAGE_BLOCKS: dict[int, tuple[tuple[time, time], ...]] = {
-    **{
-        weekday: (
-            (time(7, 0), time(11, 0)),
-            (time(11, 0), time(15, 0)),
-            (time(15, 0), time(18, 0)),
-            (time(18, 0), time(21, 0)),
-        )
-        for weekday in range(5)
-    },
-    5: ((time(8, 0), time(11, 0)), (time(11, 0), time(14, 0))),
+    weekday: (
+        (time(7, 0), time(11, 0)),
+        (time(11, 0), time(15, 0)),
+        (time(15, 0), time(18, 0)),
+        (time(18, 0), time(21, 0)),
+    )
+    for weekday in range(5)
 }
 
 

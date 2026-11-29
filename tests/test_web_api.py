@@ -897,7 +897,7 @@ class RealClockCoverageTests(unittest.TestCase):
         for assistant_id in ("A-01", "A-INACTIVE"):
             self.assertIsNotNone(c.assistant_repo.get_by_id(assistant_id))
 
-        # Every lab is staffed during its whole opening hours, closed on Sunday.
+        # Every lab is staffed during its whole opening hours, closed on Saturdays and Sundays.
         for lab in c.lab_repo.list_all():
             for d in days:
                 scheduled = [

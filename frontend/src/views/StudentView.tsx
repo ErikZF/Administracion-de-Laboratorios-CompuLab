@@ -15,9 +15,10 @@ import type {
   ReservationDTO,
   StateSnapshotResponse,
 } from "../types/api";
-import { formatHours } from "../utils/format";
+import { formatHours, isWeekendIso, nextWeekdayIso } from "../utils/format";
 
 const MAX_WEEKLY_HOURS = 6;
+const MAX_RESERVATION_MINUTES = 120;
 
 const BENCH_COLUMNS_LEFT = ["A", "B", "C", "D"];
 const BENCH_COLUMNS_RIGHT = ["G", "H", "J", "K"];
@@ -300,15 +301,13 @@ export function StudentView({
   }, [data.labs, selectedLabId]);
 
   const [labId, setLabId] = useState<string>(defaultLabId);
-  const [dayDate, setDayDate] = useState<string>(data.clock_date);
-  const [startTime, setStartTime] = useState<string>(() => {
-    const clockMin = timeToMinutes(data.clock_time.slice(0, 5)) ?? 7 * 60;
-    const nextSlot = Math.max(7 * 60, Math.min(20 * 60, Math.ceil(clockMin / 30) * 30));
-    return minutesToTime(nextSlot);
-  });
-  const [durationMinutes, setDurationMinutes] = useState<number>(() => {
-    return suggestSlotForLab(data, defaultLabId, data.clock_date).durationMinutes;
-  });
+  const initialDayDate = nextWeekdayIso(data.clock_date);
+  const initialSuggestion = suggestSlotForLab(data, defaultLabId, initialDayDate);
+  const [dayDate, setDayDate] = useState<string>(initialDayDate);
+  const [startTime, setStartTime] = useState<string>(initialSuggestion.startTime);
+  const [durationMinutes, setDurationMinutes] = useState<number>(
+    initialSuggestion.durationMinutes
+  );
   const [machineId, setMachineId] = useState<string | null>(null);
   const [activeStep, setActiveStep] = useState<number>(1);
   const [timeTouched, setTimeTouched] = useState(false);
@@ -374,16 +373,6 @@ export function StudentView({
   // Recompute suggested slot when untampered or clock changes
   useEffect(() => {
     if (!timeTouched && labId) {
-      if (dayDate === data.clock_date) {
-        const clockMin = timeToMinutes(data.clock_time.slice(0, 5)) ?? 7 * 60;
-        const nextSlot = Math.max(
-          7 * 60,
-          Math.min(20 * 60, Math.ceil(clockMin / 30) * 30)
-        );
-        setStartTime(minutesToTime(nextSlot));
-        setDurationMinutes(60);
-        return;
-      }
       const suggested = suggestSlotForLab(data, labId, dayDate);
       setStartTime(suggested.startTime);
       setDurationMinutes(suggested.durationMinutes);
@@ -425,6 +414,26 @@ export function StudentView({
       return {
         valid: false,
         message: t("student.val.invalidSlot"),
+      };
+    }
+    if (isWeekendIso(slotWin.dayDate)) {
+      return {
+        valid: false,
+        message: t("student.weekendBlocked"),
+      };
+    }
+    if (durationMinutes > MAX_RESERVATION_MINUTES) {
+      return {
+        valid: false,
+        message: t("student.val.invalidSlot"),
+      };
+    }
+    if (!isLabCoveredByShift(labId, data, slotWin)) {
+      return {
+        valid: false,
+        message: t("student.noOpenSessions", {
+          date: formatShortDate(slotWin.dayDate, lang),
+        }),
       };
     }
     const clockMin = timeToMinutes(data.clock_time.slice(0, 5)) ?? 0;
@@ -611,16 +620,13 @@ export function StudentView({
     const totalRangeMin = rangeEndMin - rangeStartMin;
     const slotCount = Math.round(totalRangeMin / 30);
 
-    const dayShifts = (data.shifts || []).filter(
-      (s) => s.lab_id === labId && s.day_date === dayDate && s.status === "SCHEDULED"
-    );
-    const enforceShiftCoverage = dayShifts.length > 0;
+    const isWeekend = isWeekendIso(dayDate);
 
     const timelineSlots = Array.from({ length: slotCount }, (_, idx) => {
       const slotStart = rangeStartMin + idx * 30;
       const isPast = dayDate === todayIso && slotStart < clockMin;
       const slotWin30 = getSlotWindow(dayDate, minutesToTime(slotStart), 30);
-      const hasAssistant = !enforceShiftCoverage || isLabCoveredByShift(labId, data, slotWin30);
+      const hasAssistant = !isWeekend && isLabCoveredByShift(labId, data, slotWin30);
       const isOpen = !isPast && hasAssistant;
       return { slotStart, isOpen, isPast };
     });
@@ -629,7 +635,14 @@ export function StudentView({
 
     // Helper: validate & apply a candidate [startMin, durationMin] interval within 07:00-21:00
     const isValidInterval = (candStartMin: number, candDurMin: number): boolean => {
-      if (candDurMin < 30 || candDurMin % 30 !== 0) {
+      if (isWeekend) {
+        return false;
+      }
+      if (
+        candDurMin < 30 ||
+        candDurMin > MAX_RESERVATION_MINUTES ||
+        candDurMin % 30 !== 0
+      ) {
         return false;
       }
       if (candStartMin < rangeStartMin || candStartMin + candDurMin > rangeEndMin) {
@@ -638,13 +651,8 @@ export function StudentView({
       if (dayDate === todayIso && candStartMin < clockMin) {
         return false;
       }
-      if (enforceShiftCoverage) {
-        const win = getSlotWindow(dayDate, minutesToTime(candStartMin), candDurMin);
-        if (!isLabCoveredByShift(labId, data, win)) {
-          return false;
-        }
-      }
-      return true;
+      const win = getSlotWindow(dayDate, minutesToTime(candStartMin), candDurMin);
+      return isLabCoveredByShift(labId, data, win);
     };
 
     const applyInterval = (nextStartMin: number, nextDurMin: number) => {
@@ -714,7 +722,10 @@ export function StudentView({
             applyInterval(candStart, drag.originDuration);
           }
         } else if (drag.mode === "end") {
-          const maxDur = drag.rangeEndMin - drag.originStartMin;
+          const maxDur = Math.min(
+            MAX_RESERVATION_MINUTES,
+            drag.rangeEndMin - drag.originStartMin
+          );
           const candDur = Math.max(
             30,
             Math.min(maxDur, drag.originDuration + snappedDelta)
@@ -724,8 +735,12 @@ export function StudentView({
           }
         } else if (drag.mode === "start") {
           const fixedEnd = drag.originStartMin + drag.originDuration;
-          const candStart = Math.max(
+          const minStart = Math.max(
             drag.rangeStartMin,
+            fixedEnd - MAX_RESERVATION_MINUTES
+          );
+          const candStart = Math.max(
+            minStart,
             Math.min(fixedEnd - 30, drag.originStartMin + snappedDelta)
           );
           const candDur = fixedEnd - candStart;
@@ -759,8 +774,9 @@ export function StudentView({
       const deltaMin = e.key === "ArrowRight" ? 30 : -30;
       if (mode === "start") {
         const fixedEnd = currentStartMin + durationMinutes;
+        const minStart = Math.max(rangeStartMin, fixedEnd - MAX_RESERVATION_MINUTES);
         const candStart = Math.max(
-          rangeStartMin,
+          minStart,
           Math.min(fixedEnd - 30, currentStartMin + deltaMin)
         );
         const candDur = fixedEnd - candStart;
@@ -768,7 +784,7 @@ export function StudentView({
           applyInterval(candStart, candDur);
         }
       } else {
-        const maxDur = rangeEndMin - currentStartMin;
+        const maxDur = Math.min(MAX_RESERVATION_MINUTES, rangeEndMin - currentStartMin);
         const candDur = Math.max(
           30,
           Math.min(maxDur, durationMinutes + deltaMin)
@@ -781,30 +797,29 @@ export function StudentView({
 
     // Click a 30-min block on the timeline to place start time there
     const handleTimelineSlotClick = (slotStart: number) => {
-      if (isValidInterval(slotStart, durationMinutes)) {
-        applyInterval(slotStart, durationMinutes);
-        return;
-      }
-      const remaining = rangeEndMin - slotStart;
-      const clampedDur = Math.max(30, Math.floor(remaining / 30) * 30);
-      if (isValidInterval(slotStart, clampedDur)) {
-        applyInterval(slotStart, clampedDur);
+      const preferredDur = Math.min(MAX_RESERVATION_MINUTES, durationMinutes);
+      for (let candDur = preferredDur; candDur >= 30; candDur -= 30) {
+        if (isValidInterval(slotStart, candDur)) {
+          applyInterval(slotStart, candDur);
+          return;
+        }
       }
     };
 
     const handlePickDate = (nextIso: string) => {
       if (!nextIso || nextIso < todayIso) return;
-      setDayDate(nextIso);
-      setSubmitError(null);
-      let nextStartMin = currentStartMin;
-      if (nextIso === todayIso && nextStartMin < clockMin) {
-        const rounded = Math.ceil(clockMin / 30) * 30;
-        nextStartMin = Math.max(rangeStartMin, Math.min(rangeEndMin - durationMinutes, rounded));
-      } else if (nextStartMin < rangeStartMin || nextStartMin + durationMinutes > rangeEndMin) {
-        nextStartMin = 8 * 60;
+      if (isWeekendIso(nextIso)) {
+        const msg = t("student.weekendBlocked");
+        setSubmitError(msg);
+        onToast(msg, { kind: "info" });
+        return;
       }
-      const nextStartStr = minutesToTime(nextStartMin);
-      setStartTime(nextStartStr);
+      setDayDate(nextIso);
+      setTimeTouched(false);
+      setSubmitError(null);
+      const suggested = suggestSlotForLab(data, labId, nextIso);
+      setStartTime(suggested.startTime);
+      setDurationMinutes(suggested.durationMinutes);
     };
 
     // Clean 2-hour ruler ticks for 07:00–21:00 (07:00, 09:00, ..., 19:00, 21:00)
@@ -999,8 +1014,8 @@ export function StudentView({
               id="step1-date-input"
               type="date"
               className="date-picker-input"
-              min={todayIso}
-              value={dayDate < todayIso ? todayIso : dayDate}
+              min={nextWeekdayIso(todayIso)}
+              value={dayDate < nextWeekdayIso(todayIso) ? nextWeekdayIso(todayIso) : dayDate}
               onClick={(e) => {
                 try {
                   e.currentTarget.showPicker?.();
@@ -1134,9 +1149,11 @@ export function StudentView({
               </div>
             ) : (
               <div className="time-empty-state">
-                {t("student.noOpenSessions", {
-                  date: formatShortDate(dayDate, lang),
-                })}
+                {isWeekend
+                  ? t("student.weekendBlocked")
+                  : t("student.noOpenSessions", {
+                      date: formatShortDate(dayDate, lang),
+                    })}
               </div>
             )}
           </div>

@@ -9306,6 +9306,10 @@ body {
   background: rgba(0, 113, 227, 0.02);
 }
 
+.cal-day-col.is-weekend {
+  background: var(--surface-muted, rgba(128, 128, 128, 0.06));
+}
+
 .cal-slot-btn {
   display: block;
   width: 100%;
@@ -9325,6 +9329,15 @@ body {
 
 .cal-slot-btn:hover {
   background: rgba(0, 113, 227, 0.07);
+}
+
+.cal-slot-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.cal-slot-btn:disabled:hover {
+  background: transparent;
 }
 
 .cal-block {

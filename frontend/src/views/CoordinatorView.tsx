@@ -16,7 +16,7 @@ import type {
   IsoWeekTuple,
   StateSnapshotResponse,
 } from "../types/api";
-import { formatHours } from "../utils/format";
+import { formatHours, isWeekendIso, nextWeekdayIso } from "../utils/format";
 
 const STATUS_LABEL_KEYS: Record<string, TranslationKey> = {
   ACTIVE: "coord.status.ACTIVE",
@@ -268,6 +268,8 @@ function evaluateShiftPreValidation(
 
   if (!parsedDate) {
     errors.push(t("coord.val.invalidDate"));
+  } else if (pythonWeekday(parsedDate) >= 5) {
+    errors.push(t("coord.val.weekendBlocked"));
   }
   if (startMin === null || endMin === null) {
     errors.push(t("coord.val.invalidTimes"));
@@ -413,7 +415,7 @@ function findSmartInitialSlot(
     (a) => a.assistant_id === assistantId
   );
   const fallback = {
-    dayDate: data.clock_date,
+    dayDate: nextWeekdayIso(data.clock_date),
     startTime: "08:00",
     endTime: "12:00",
   };
@@ -426,6 +428,7 @@ function findSmartInitialSlot(
       const parsed = parseUtcDate(dayDate);
       if (!parsed) continue;
       const weekday = pythonWeekday(parsed);
+      if (weekday >= 5) continue;
 
       const blocks = (assistant.availability || []).filter(
         (b) => b.lab_id === labId && b.weekday === weekday
@@ -521,7 +524,7 @@ export function CoordinatorView({
       activeCoord?.assigned_lab_id || labs[0]?.lab_id || ""
     )
   );
-  const [dayDate, setDayDate] = useState<string>(data.clock_date);
+  const [dayDate, setDayDate] = useState<string>(nextWeekdayIso(data.clock_date));
   const [startTime, setStartTime] = useState<string>("08:00");
   const [endTime, setEndTime] = useState<string>("12:00");
   const [override, setOverride] = useState<boolean>(false);
@@ -753,6 +756,7 @@ export function CoordinatorView({
   }
 
   const handleSlotClick = (dayIso: string, hour: number) => {
+    if (isWeekendIso(dayIso)) return;
     const startMin = hour * 60;
     const endMin = Math.min((hour + 4) * 60, CAL_END_HOUR * 60);
     const pad = (m: number) =>
@@ -901,6 +905,7 @@ export function CoordinatorView({
 
                 {weekDays.map((dayIso) => {
                   const isToday = dayIso === data.clock_date;
+                  const isWeekend = isWeekendIso(dayIso);
                   const dayLabShifts = calendarLabShifts.filter(
                     (s) => s.day_date === dayIso
                   );
@@ -913,13 +918,14 @@ export function CoordinatorView({
                   return (
                     <div
                       key={dayIso}
-                      className={`cal-day-col${isToday ? " is-today" : ""}`}
+                      className={`cal-day-col${isToday ? " is-today" : ""}${isWeekend ? " is-weekend" : ""}`}
                     >
                       {CAL_HOURS.map((h) => (
                         <button
                           key={h}
                           type="button"
                           className="cal-slot-btn"
+                          disabled={isWeekend}
                           aria-label={`${dayIso} ${String(h).padStart(2, "0")}:00`}
                           onClick={() => handleSlotClick(dayIso, h)}
                         />

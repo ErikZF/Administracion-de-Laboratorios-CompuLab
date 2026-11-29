@@ -32,6 +32,28 @@ export function getShortWeekdayFromIso(
   return SHORT_WEEKDAYS_SUNDAY_FIRST[lang][dt.getUTCDay()] || fallback;
 }
 
+export function isWeekendIso(isoDateStr: string | null | undefined): boolean {
+  if (typeof isoDateStr !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(isoDateStr)) {
+    return false;
+  }
+  const [y, m, d] = isoDateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (Number.isNaN(dt.getTime())) return false;
+  const day = dt.getUTCDay();
+  return day === 0 || day === 6;
+}
+
+export function nextWeekdayIso(isoDateStr: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDateStr)) return isoDateStr;
+  const [y, m, d] = isoDateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (Number.isNaN(dt.getTime())) return isoDateStr;
+  const day = dt.getUTCDay();
+  if (day === 6) dt.setUTCDate(dt.getUTCDate() + 2);
+  else if (day === 0) dt.setUTCDate(dt.getUTCDate() + 1);
+  return dt.toISOString().slice(0, 10);
+}
+
 export const DEFAULT_PERSONA_BY_ROLE: Record<RoleId, string> = {
   student: "202401001",
   assistant: "A-01",
