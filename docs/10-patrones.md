@@ -4,7 +4,7 @@ Para cada patrón indicamos el problema que resuelve aquí y dónde está en el 
 
 ## 1. Arquitectónicos
 
-| Patrón | Problema en SGLab | Dónde |
+| Patrón | Problema en CompuLab | Dónde |
 | :--- | :--- | :--- |
 | Puertos y adaptadores (hexagonal) | Las reglas no deben depender de Flask, de la base ni del reloj, y deben probarse con dobles. | `domain/ports.py`; adaptadores en `infrastructure/`; adaptador primario en `web/`. FF-01 y FF-02 lo hacen cumplir. |
 | Capas con dependencias hacia adentro | Evitar que la lógica se filtre a la capa web o que el dominio importe infraestructura. | `web -> application -> domain`; `infrastructure -> domain`. |
@@ -48,4 +48,4 @@ Para cada patrón indicamos el problema que resuelve aquí y dónde está en el 
 
 ## 5. Funciones de aptitud como gobierno de la arquitectura
 
-FF-01 (capas), FF-02 (pureza del dominio y la aplicación) y FF-03 (atributos privados) analizan el AST en `src/sglab/fitness/checks.py` y fallan el build desde `scripts/check.py`. Cada una tiene una prueba que le planta una violación ([capítulo 03](03-atributos-calidad.md)). Son la forma de que los patrones de las secciones 1 y 2 no se degraden con el tiempo.
+FF-01 (capas), FF-02 (pureza del dominio y la aplicación) y FF-03 (atributos privados) analizan el AST en `src/compulab/fitness/checks.py` y fallan el build desde `scripts/check.py`. Cada una tiene una prueba que le planta una violación ([capítulo 03](03-atributos-calidad.md)). Son la forma de que los patrones de las secciones 1 y 2 no se degraden con el tiempo.

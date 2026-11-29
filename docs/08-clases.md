@@ -1,6 +1,6 @@
 # 08. Clases
 
-El modelo vive en `src/sglab/domain/`. Todas las entidades y objetos de valor validan sus invariantes en el constructor (lanzan `InvariantViolationError`) y guardan su estado en atributos privados `self._*`, expuestos solo con propiedades de lectura. FF-03 verifica esto en cada build. Las transiciones de estado son métodos que revisan el estado actual antes de cambiarlo, así que no hay modelo anémico en las clases con reglas.
+El modelo vive en `src/compulab/domain/`. Todas las entidades y objetos de valor validan sus invariantes en el constructor (lanzan `InvariantViolationError`) y guardan su estado en atributos privados `self._*`, expuestos solo con propiedades de lectura. FF-03 verifica esto en cada build. Las transiciones de estado son métodos que revisan el estado actual antes de cambiarlo, así que no hay modelo anémico en las clases con reglas.
 
 ## 1. Objetos de valor y enumeraciones
 

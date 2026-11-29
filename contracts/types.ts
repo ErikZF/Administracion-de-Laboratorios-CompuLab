@@ -1,5 +1,5 @@
 /**
- * Authoritative SGLab API & Domain TypeScript Contracts.
+ * Authoritative CompuLab API & Domain TypeScript Contracts.
  * Must stay in sync with contracts/api-contract.md.
  */
 

@@ -1,4 +1,4 @@
-# SGLab: documento de diseño
+# CompuLab: documento de diseño
 
 Sistema de Laboratorios de la Escuela de Computación. Diseño de Software, TEC, II Semestre 2026.
 

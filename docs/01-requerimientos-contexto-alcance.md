@@ -9,11 +9,11 @@ La Escuela de Computación tiene cuatro laboratorios de cómputo en dos campus. 
 3. Asistentes que pasan el tope semanal de su beca y se enteran cuando Becas rechaza el reporte.
 4. Estudiantes que llegan y no encuentran máquina libre, o encuentran el laboratorio cerrado.
 
-SGLab ordena cuatro procesos: reclutamiento, horario, uso de máquinas y pago.
+CompuLab ordena cuatro procesos: reclutamiento, horario, uso de máquinas y pago.
 
 ### 1.1 Laboratorios de la demo
 
-El enunciado no da nombres ni cantidades de máquinas. Para la semilla de datos (`src/sglab/web/seed.py`) usamos estos valores; los identificadores se usan en todo el documento.
+El enunciado no da nombres ni cantidades de máquinas. Para la semilla de datos (`src/compulab/web/seed.py`) usamos estos valores; los identificadores se usan en todo el documento.
 
 | ID | Laboratorio | Campus | Máquinas |
 | :--- | :--- | :--- | :---: |

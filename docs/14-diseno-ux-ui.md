@@ -73,7 +73,7 @@ Heurísticas: N1, N5, N6, N7 (el coordinador de soporte cambia de laboratorio si
 | 1.4.3 Contraste mínimo | Texto con contraste de 4,5:1 o más en tema claro y oscuro. |
 | 2.1.1 Teclado | Todo se opera con teclado; las pestañas siguen el patrón WAI-ARIA con flechas, Inicio y Fin; los diálogos cierran con Escape. |
 | 2.4.1 Saltar bloques | Enlace "Saltar al contenido principal" al inicio (`App.tsx`). |
-| 2.4.2 Título de página | `document.title` cambia con la vista (`<vista> · SGLab`). |
+| 2.4.2 Título de página | `document.title` cambia con la vista (`<vista> · CompuLab`). |
 | 2.4.7 Foco visible | Contorno de 3 px con `:focus-visible` en todos los controles. |
 | 3.3.1 y 3.3.3 Errores | Mensaje que identifica el error y sugiere cómo corregirlo, anunciado con `role="alert"`. |
 | 4.1.2 Nombre, función, valor | Roles ARIA en pestañas, medidor y regiones; nombres accesibles en las estaciones del plano. |

@@ -40,6 +40,6 @@ El sistema en funcionamiento (aplicación y base de datos) vive solo en la infra
 ## Consecuencias en el diseño
 
 - **Dos motores de base de datos.** Usamos PostgreSQL 14 en producción y SQLite para que cualquier integrante pueda correr el sistema y las pruebas sin instalar nada. Ambos implementan los mismos puertos de repositorio; la decisión y sus riesgos están en el ADR-008 ([capítulo 06](06-decisiones-adr.md)).
-- **Pruebas sin base de datos.** El enunciado pide probar los contratos con dobles; los usamos (`in_memory_repos.py`, `FakeClock`, `SpyNotificationAdapter`). Las pruebas contra PostgreSQL son aparte y solo corren si existe `SGLAB_TEST_DATABASE_URL`.
+- **Pruebas sin base de datos.** El enunciado pide probar los contratos con dobles; los usamos (`in_memory_repos.py`, `FakeClock`, `SpyNotificationAdapter`). Las pruebas contra PostgreSQL son aparte y solo corren si existe `COMPULAB_TEST_DATABASE_URL`.
 - **Configuración por variables de entorno.** La misma imagen sirve para desarrollo y producción; cambia solo el `.env` ([capítulo 05](05-arquitectura.md), sección 5).
 - **Sin recursos de terceros en el navegador.** La fuente es la del sistema operativo y los íconos son SVG propios (`Icon.tsx`).

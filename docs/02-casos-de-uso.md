@@ -11,7 +11,7 @@ flowchart LR
     Dir["Directorio institucional"]
     Becas["Oficina de Becas"]
 
-    subgraph SGLab
+    subgraph CompuLab
         CU01(["CU-01 Postularse"])
         CU02(["CU-02 Entrevistar y decidir"])
         CU03(["CU-03 Gestionar estado y tope"])
@@ -73,7 +73,7 @@ Todos los actores humanos usan CU-14 para entrar; se omitieron esas flechas para
 
 **Actor principal:** coordinador de laboratorio (o coordinador de soporte, que puede hacerlo en cualquier laboratorio).
 **Interesados:** el asistente (quiere turnos dentro de su disponibilidad y su tope), Becas (que no se pase el tope), los estudiantes (que el laboratorio abra).
-**Código:** `AssignShiftUseCase.execute` en `src/sglab/application/use_cases.py`, reglas en `ShiftAssignmentDomainService.assign_shift` (`src/sglab/domain/services.py`). Endpoint `POST /api/shifts/assign`.
+**Código:** `AssignShiftUseCase.execute` en `src/compulab/application/use_cases.py`, reglas en `ShiftAssignmentDomainService.assign_shift` (`src/compulab/domain/services.py`). Endpoint `POST /api/shifts/assign`.
 
 ### Flujo básico
 
@@ -126,7 +126,7 @@ Si el coordinador, el laboratorio o el asistente no existen, el caso de uso lanz
 
 **Actor principal:** estudiante.
 **Interesados:** otros estudiantes (que las máquinas no queden bloqueadas), el asistente de turno.
-**Código:** `ReserveMachineUseCase.execute`, reglas en `MachineReservationDomainService.reserve_machine`; liberación por ausencia en `ReleaseNoShowReservationsUseCase.execute`. Endpoint `POST /api/reservations`. La liberación es automática: `settle_expired_reservations` (`src/sglab/web/seed.py`) ejecuta `ReleaseNoShowReservationsUseCase` al arrancar, en cada `GET /api/state` y antes de reservar, de cambiar el estado de una máquina, de marcar asistencia o de cerrar el mes. `POST /api/reservations/release-noshows` sigue disponible para forzar el barrido.
+**Código:** `ReserveMachineUseCase.execute`, reglas en `MachineReservationDomainService.reserve_machine`; liberación por ausencia en `ReleaseNoShowReservationsUseCase.execute`. Endpoint `POST /api/reservations`. La liberación es automática: `settle_expired_reservations` (`src/compulab/web/seed.py`) ejecuta `ReleaseNoShowReservationsUseCase` al arrancar, en cada `GET /api/state` y antes de reservar, de cambiar el estado de una máquina, de marcar asistencia o de cerrar el mes. `POST /api/reservations/release-noshows` sigue disponible para forzar el barrido.
 
 ### Flujo básico
 

@@ -18,7 +18,7 @@ Cada escenario sigue las seis partes del modelo del SEI (fuente, estímulo, ento
 **Tácticas implementadas**
 
 - Índices para cada consulta que hacen los casos de uso: `idx_shifts_lab_day`, `idx_shifts_assistant_day`, `idx_reservations_machine_day`, `idx_reservations_student_day`, índice parcial `idx_reservations_active_start` para el barrido de ausencias, `idx_attendance_check_in` para el cierre ([capítulo 15](15-diseno-bd.md)).
-- `statement_timeout` de 5000 ms por conexión (`SGLAB_DB_STATEMENT_TIMEOUT_MS`): una consulta lenta falla en vez de dejar al usuario esperando.
+- `statement_timeout` de 5000 ms por conexión (`COMPULAB_DB_STATEMENT_TIMEOUT_MS`): una consulta lenta falla en vez de dejar al usuario esperando.
 - `timeout = 30` s en gunicorn: un worker trabado se reemplaza.
 - Frontend sin dependencias externas en tiempo de ejecución: un JS de unos 115 KB comprimido y un CSS de unos 10 KB comprimido, servidos por el mismo contenedor. Los nombres de archivo llevan hash de contenido y Flask responde con `ETag` y `Last-Modified`, así que el navegador revalida en vez de descargar de nuevo.
 - Las respuestas JSON de la API llevan `Cache-Control: no-store`. No ponemos caché de aplicación sobre datos de reservas o turnos: un dato viejo haría que el estudiante vea una máquina libre que ya no lo está.
@@ -40,7 +40,7 @@ Cada escenario sigue las seis partes del modelo del SEI (fuente, estímulo, ento
 
 - **Reinicio automático:** `restart: unless-stopped` en ambos servicios. gunicorn reemplaza workers que no responden (`timeout`) y los recicla cada 5000 solicitudes (`max_requests` con `jitter` de 500) para que no se reinicien todos a la vez.
 - **Salud separada en vivacidad y preparación:** `GET /api/health` no toca la base de datos y es el `HEALTHCHECK` de la imagen (cada 30 s, 3 reintentos). `GET /api/health/ready` hace `SELECT 1` y responde 503 si la base no contesta. Así una caída de PostgreSQL no provoca reinicios inútiles del contenedor de la aplicación, pero un balanceador puede sacar la instancia del tráfico.
-- **Arranque ordenado:** la aplicación espera a que `db` esté sana (`depends_on: condition: service_healthy` con `pg_isready`) y el `entrypoint` reintenta la conexión hasta 60 s (`SGLAB_DB_WAIT_SECONDS`) antes de aplicar migraciones.
+- **Arranque ordenado:** la aplicación espera a que `db` esté sana (`depends_on: condition: service_healthy` con `pg_isready`) y el `entrypoint` reintenta la conexión hasta 60 s (`COMPULAB_DB_WAIT_SECONDS`) antes de aplicar migraciones.
 - **Reconexión:** `PostgresDatabase.run` reabre la conexión una vez si se cayó (`test_reconnects_after_the_connection_is_killed`).
 - **Datos durables:** volumen nombrado `pgdata`. Las migraciones solo agregan; volver a la imagen anterior no requiere bajar el esquema.
 - **Apagado limpio:** `stop_grace_period: 35s` y `graceful_timeout = 30` dejan terminar las solicitudes en curso.
@@ -54,8 +54,8 @@ Cada escenario sigue las seis partes del modelo del SEI (fuente, estímulo, ento
 | Fuente | Otros sistemas del campus saturados y más estudiantes de lo normal reservando. |
 | Estímulo | Ráfagas de reservas al inicio de cada hora y consultas repetidas del estado. |
 | Entorno | Semanas de matrícula y de finales. |
-| Artefacto | Contenedores de SGLab, PostgreSQL propio, gunicorn. |
-| Respuesta | SGLab no comparte recursos con los sistemas que se saturan; ante exceso de solicitudes, rechaza rápido en vez de encolar sin límite; se puede escalar agregando procesos o réplicas. |
+| Artefacto | Contenedores de CompuLab, PostgreSQL propio, gunicorn. |
+| Respuesta | CompuLab no comparte recursos con los sistemas que se saturan; ante exceso de solicitudes, rechaza rápido en vez de encolar sin límite; se puede escalar agregando procesos o réplicas. |
 | Medida | Meta: los tiempos de QA-01 se mantienen con el doble de solicitudes de una semana normal. Sin medición todavía. |
 
 **Tácticas implementadas**
@@ -122,7 +122,7 @@ Implementado y revisado en recorridos a 390 px ([capítulo 14](14-diseno-ux-ui.m
 
 Las tres corren en `scripts/check.py` antes de la suite de pruebas; si alguna falla, el script termina con código 1 y el job de CI falla. Cada una tiene una prueba que le planta una violación a propósito (`tests/test_fitness.py`).
 
-| ID | Función (`src/sglab/fitness/checks.py`) | Qué verifica | Prueba con violación plantada |
+| ID | Función (`src/compulab/fitness/checks.py`) | Qué verifica | Prueba con violación plantada |
 | :--- | :--- | :--- | :--- |
 | FF-01 | `check_layer_dependencies` | `domain` no importa `application`, `infrastructure`, `web` ni `fitness`; `application` no importa `infrastructure` ni `web`. Resuelve imports relativos. | `test_ff01_detects_layer_dependency_violation` |
 | FF-02 | `check_domain_purity` | En `domain` y `application` no hay imports de E/S (`os`, `sys`, `pathlib`, `io`, `socket`, `urllib`, `http`, `subprocess`, `sqlite3`, `psycopg`, `psycopg2`, `requests`), ni `open(...)`, ni llamadas a `datetime.now`, `datetime.utcnow`, `date.today` o `time.time`. | `test_ff02_detects_domain_purity_violation` |

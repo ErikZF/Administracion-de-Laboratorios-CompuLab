@@ -1,4 +1,4 @@
-# SGLab: laboratorios de la Escuela de Computación
+# CompuLab: laboratorios de la Escuela de Computación
 
 ## Requisitos
 
@@ -41,20 +41,20 @@ python scripts\check.py
 ### Linux / macOS
 
 ```bash
-PYTHONPATH=src python -m sglab.web.server
+PYTHONPATH=src python -m compulab.web.server
 ```
 
 ### Windows (PowerShell)
 
 ```powershell
 $env:PYTHONPATH = "src"
-python -m sglab.web.server
+python -m compulab.web.server
 ```
 
 ### Windows (CMD)
 
 ```bat
-set PYTHONPATH=src && python -m sglab.web.server
+set PYTHONPATH=src && python -m compulab.web.server
 ```
 
 Luego abrir en el navegador: http://127.0.0.1:8000

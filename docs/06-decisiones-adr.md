@@ -8,7 +8,7 @@ Cada ADR tiene contexto, decisión, alternativas y consecuencias. Todas están a
 | ADR-002 | Python + Flask en el backend, React + TypeScript en el frontend | R-03 |
 | ADR-003 | Doble defensa contra traslapes: dominio y restricciones de la base | QA-04, RN-01, RN-02, RN-12 |
 | ADR-004 | Tarifa como dato con vigencia y cierre de mes inmutable | QA-05, QA-07, RN-17 |
-| ADR-005 | Dependencias externas como `Protocol` en `sglab.domain.ports` | FF-01, FF-02 |
+| ADR-005 | Dependencias externas como `Protocol` en `compulab.domain.ports` | FF-01, FF-02 |
 | ADR-006 | Aislamiento frente a picos y frente al directorio | QA-02, QA-03 |
 | ADR-007 | Contenedores, Docker Compose y gunicorn en producción | R-01, QA-02, QA-03 |
 | ADR-008 | PostgreSQL 14 en producción, SQLite solo en desarrollo y pruebas | R-02, QA-04 |
@@ -76,19 +76,19 @@ Cada ADR tiene contexto, decisión, alternativas y consecuencias. Todas están a
 - Tarifas en el código o en variables de entorno. Descartado: un cambio de tarifa no debe requerir redespliegue (QA-05).
 - Recalcular meses viejos con la tarifa nueva. Descartado: contradice el enunciado.
 
-**Consecuencias.** Un error en un mes cerrado se corrige fuera del sistema, como pide el enunciado. `POST /api/reset` de la demo usa `TRUNCATE`, que no dispara triggers por fila; por eso se apaga en producción con `SGLAB_DEMO_ENDPOINTS=false`.
+**Consecuencias.** Un error en un mes cerrado se corrige fuera del sistema, como pide el enunciado. `POST /api/reset` de la demo usa `TRUNCATE`, que no dispara triggers por fila; por eso se apaga en producción con `COMPULAB_DEMO_ENDPOINTS=false`.
 
 ---
 
-## ADR-005 Dependencias externas como `Protocol` en `sglab.domain.ports`
+## ADR-005 Dependencias externas como `Protocol` en `compulab.domain.ports`
 
 **Contexto.** El enunciado prohíbe acceso real a red, archivos o reloj dentro del dominio y pide declarar las dependencias como interfaces inyectadas.
 
-**Decisión.** Todos los puertos son `typing.Protocol` en `src/sglab/domain/ports.py`: `ClockPort`, `NotificationPort`, `BecasFileExportPort`, `IdentityDirectoryPort` y nueve repositorios. Los casos de uso los reciben por constructor. Los servicios de dominio reciben datos ya cargados (listas de turnos, la hora actual), nunca puertos.
+**Decisión.** Todos los puertos son `typing.Protocol` en `src/compulab/domain/ports.py`: `ClockPort`, `NotificationPort`, `BecasFileExportPort`, `IdentityDirectoryPort` y nueve repositorios. Los casos de uso los reciben por constructor. Los servicios de dominio reciben datos ya cargados (listas de turnos, la hora actual), nunca puertos.
 
 **Alternativas.**
 - Clases abstractas (`abc.ABC`). Funcionan igual, pero obligan a los adaptadores a heredar; con `Protocol` basta con tener los métodos.
-- Puertos en `sglab.application`. Descartado: los repositorios devuelven entidades del dominio y el contrato pertenece al dominio.
+- Puertos en `compulab.application`. Descartado: los repositorios devuelven entidades del dominio y el contrato pertenece al dominio.
 
 **Consecuencias.** `FakeClock`, `SpyNotificationAdapter`, `FakeIdentityDirectory` y los repositorios en memoria sirven como dobles. FF-02 hace cumplir que nadie llame `datetime.now()` en el dominio o la aplicación. Cada adaptador nuevo debe implementar todos los métodos del puerto; la prueba de paridad (`test_api_parity_with_sqlite`) lo cubre para PostgreSQL.
 
@@ -96,7 +96,7 @@ Cada ADR tiene contexto, decisión, alternativas y consecuencias. Todas están a
 
 ## ADR-006 Aislamiento frente a picos y frente al directorio
 
-**Contexto.** En matrícula y finales los sistemas compartidos del campus se saturan, sobre todo el directorio. SGLab no debe caer con ellos (QA-03).
+**Contexto.** En matrícula y finales los sistemas compartidos del campus se saturan, sobre todo el directorio. CompuLab no debe caer con ellos (QA-03).
 
 **Decisión.**
 1. **Implementado:** base de datos propia, en su contenedor, con límites de CPU y memoria para `app` y `db`; tiempos límite cortos de conexión y de consulta; gunicorn con concurrencia y cola acotadas.
@@ -104,7 +104,7 @@ Cada ADR tiene contexto, decisión, alternativas y consecuencias. Todas están a
 3. **Diseño:** sesiones del lado del servidor emitidas al iniciar sesión, para no confiar en el identificador que envía el cliente.
 
 **Alternativas.**
-- Consultar el directorio en cada solicitud sin caché. Descartado: la disponibilidad de SGLab quedaría atada a la del directorio.
+- Consultar el directorio en cada solicitud sin caché. Descartado: la disponibilidad de CompuLab quedaría atada a la del directorio.
 - Compartir la instancia de base de datos institucional. Descartado: la contención de conexiones y E/S de matrícula nos afectaría.
 
 **Consecuencias.** Una cuenta dada de baja en el directorio podría seguir entrando hasta que venza la caché. La caché vive en el proceso, así que con varias réplicas cada una tiene la suya.
@@ -138,7 +138,7 @@ Cada ADR tiene contexto, decisión, alternativas y consecuencias. Todas están a
 - `postgres_repos.py` (psycopg 3) implementa los nueve repositorios para producción. Una conexión por proceso, `statement_timeout` configurable, reconexión automática y traducción de errores de integridad.
 - `sqlite_repos.py` implementa los mismos repositorios sobre un archivo SQLite en modo WAL, sin dependencias externas. Lo usan el servidor de desarrollo y las pruebas de la API.
 - `in_memory_repos.py` sirve a las pruebas de contrato.
-- `persistence.open_store()` elige por `SGLAB_DATABASE_URL`: `postgresql://` usa PostgreSQL; vacío, SQLite en `data/sglab.db`.
+- `persistence.open_store()` elige por `COMPULAB_DATABASE_URL`: `postgresql://` usa PostgreSQL; vacío, SQLite en `data/compulab.db`.
 
 **Alternativas.**
 - Solo PostgreSQL, también en desarrollo. Más fiel, pero cada integrante necesitaría Docker o una instalación local para correr las pruebas, y el README crecería.
@@ -158,7 +158,7 @@ Cada ADR tiene contexto, decisión, alternativas y consecuencias. Todas están a
 
 **Decisión.**
 - `ci.yml` en cada push a `main` y en cada pull request, cancelando ejecuciones viejas de la misma rama: jobs `backend` (Python 3.11 y 3.12: ruff y `scripts/check.py`), `postgres-integration` (servicio PostgreSQL 14, migraciones dos veces para probar idempotencia, pruebas de integración que fallan si se saltan), `frontend` (Node 22: `npm ci`, `tsc`, build, artefacto `dist`) y `docker` (build con caché y prueba de humo con compose).
-- `release.yml` publica la imagen en `ghcr.io/<repositorio>` solo después de un CI verde. En `main` corre cuando `ci.yml` termina con éxito para un push (`workflow_run`) y construye el commit que CI probó (`head_sha`); con una etiqueta `vX.Y.Z`, primero comprueba que CI pasó en ese commit. Etiquetas de imagen `sha-<corto>`, `latest` (solo `main`) y semver, más SBOM y procedencia. La etiqueta de git debe coincidir con `sglab.__version__`. Las etiquetas crean un GitHub Release. Un job manual escribe las órdenes de despliegue para la infraestructura del TEC; no se conecta a ella.
+- `release.yml` publica la imagen en `ghcr.io/<repositorio>` solo después de un CI verde. En `main` corre cuando `ci.yml` termina con éxito para un push (`workflow_run`) y construye el commit que CI probó (`head_sha`); con una etiqueta `vX.Y.Z`, primero comprueba que CI pasó en ese commit. Etiquetas de imagen `sha-<corto>`, `latest` (solo `main`) y semver, más SBOM y procedencia. La etiqueta de git debe coincidir con `compulab.__version__`. Las etiquetas crean un GitHub Release. Un job manual escribe las órdenes de despliegue para la infraestructura del TEC; no se conecta a ella.
 - Dependabot propone actualizaciones semanales.
 
 **Alternativas.**
@@ -173,7 +173,7 @@ Cada ADR tiene contexto, decisión, alternativas y consecuencias. Todas están a
 
 **Contexto.** El esquema de PostgreSQL va a cambiar. Varios contenedores pueden arrancar a la vez y no deben aplicar la misma migración dos veces. Las restricciones que nos importan (exclusión, disparadores) se escriben mejor en SQL directo.
 
-**Decisión.** Archivos `db/migrations/NNN_descripcion.sql` aplicados en orden por `sglab.infrastructure.migrations` (`upgrade`, `status`, `--wait`). Cada migración corre en su transacción y queda registrada en `schema_migrations` con su checksum SHA-256. El runner toma un `pg_advisory_lock` para que dos procesos no migren a la vez. Si un archivo ya aplicado cambió, el runner se detiene con error. Una migración aplicada no se edita; se agrega otra.
+**Decisión.** Archivos `db/migrations/NNN_descripcion.sql` aplicados en orden por `compulab.infrastructure.migrations` (`upgrade`, `status`, `--wait`). Cada migración corre en su transacción y queda registrada en `schema_migrations` con su checksum SHA-256. El runner toma un `pg_advisory_lock` para que dos procesos no migren a la vez. Si un archivo ya aplicado cambió, el runner se detiene con error. Una migración aplicada no se edita; se agrega otra.
 
 **Alternativas.**
 - Alembic. Útil con SQLAlchemy, que no usamos; además genera Python donde queremos SQL legible.

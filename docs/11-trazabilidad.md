@@ -1,10 +1,10 @@
 # 11. Trazabilidad
 
-Cada fila une un requerimiento o regla con el código que lo implementa, las pruebas que lo verifican (nombre exacto) y, cuando aplica, la función de aptitud que protege la decisión de diseño. Las rutas de código son relativas a `src/sglab/`; las pruebas están en `tests/`.
+Cada fila une un requerimiento o regla con el código que lo implementa, las pruebas que lo verifican (nombre exacto) y, cuando aplica, la función de aptitud que protege la decisión de diseño. Las rutas de código son relativas a `src/compulab/`; las pruebas están en `tests/`.
 
 ## 1. Inventario de pruebas
 
-`PYTHONPATH=src python scripts/check.py` corre FF-01 a FF-03 y después 128 pruebas `unittest`. Las 17 de `test_postgres_repos.py` se saltan si no existe `SGLAB_TEST_DATABASE_URL`; en el CI corren contra PostgreSQL 14 y el job falla si alguna se salta.
+`PYTHONPATH=src python scripts/check.py` corre FF-01 a FF-03 y después 128 pruebas `unittest`. Las 17 de `test_postgres_repos.py` se saltan si no existe `COMPULAB_TEST_DATABASE_URL`; en el CI corren contra PostgreSQL 14 y el job falla si alguna se salta.
 
 | Archivo | Pruebas | Qué cubre | Dobles o base |
 | :--- | :---: | :--- | :--- |
@@ -120,7 +120,7 @@ Recorrido completo de los tres: `test_end_to_end_shift_reservation_noshow_and_mo
 | R-02 PostgreSQL 14 | `postgres:14-alpine`, migraciones, adaptador psycopg 3 | `docker-compose.yml`, `db/migrations/`, `infrastructure/migrations.py`, `infrastructure/postgres_repos.py` | Job `postgres-integration` de `ci.yml`; `test_migrations_applied_once_and_recorded`, `test_edited_migration_is_detected`, `test_api_parity_with_sqlite` |
 | R-03 Código abierto, sin nube externa | Dependencias libres fijadas; sin CDN; GitHub solo para CI/CD | `requirements.txt`, `frontend/package.json`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.github/dependabot.yml` | Revisión de licencias (capítulo 04) |
 | Configuración por entorno | `Settings.from_env` | `web/config.py`, `.env.example` | `test_defaults_without_environment`, `test_production_postgres_configuration`, `test_invalid_values_fail_fast` |
-| Versión única | `sglab.__version__` | `src/sglab/__init__.py`, `release.yml` | `test_version_is_semver`; el job `image` compara la etiqueta con la versión |
+| Versión única | `compulab.__version__` | `src/compulab/__init__.py`, `release.yml` | `test_version_is_semver`; el job `image` compara la etiqueta con la versión |
 | Seguridad básica | Cabeceras, CSP solo `'self'` en producción, límite de cuerpo, booleanos JSON estrictos, endpoints de demo apagables | `web/app.py`, `web/routes.py` | `test_basic_security_headers_and_request_id`, `test_production_csp_cors_and_demo_endpoint_gate`, `test_oversized_body_returns_json_413`, `test_real_clock_rejects_clock_advance`, `test_assistant_accepted_override_must_be_a_json_boolean` |
 | Migraciones bien formadas | Nombres `NNN_descripcion.sql`, sin duplicados | `infrastructure/migrations.py` | `test_repository_migrations_are_well_formed`, `test_invalid_and_duplicate_filenames_are_rejected` |
 

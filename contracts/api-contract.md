@@ -1,6 +1,6 @@
-# Contrato de la API HTTP de SGLab
+# Contrato de la API HTTP de CompuLab
 
-Contrato entre el backend Flask (`src/sglab/web/`) y el frontend React (`frontend/src/api/client.ts`). Los tipos TypeScript equivalentes están en [`types.ts`](types.ts) y en `frontend/src/types/api.ts`. Versión de la API: la de `sglab.__version__` (1.0.0).
+Contrato entre el backend Flask (`src/compulab/web/`) y el frontend React (`frontend/src/api/client.ts`). Los tipos TypeScript equivalentes están en [`types.ts`](types.ts) y en `frontend/src/types/api.ts`. Versión de la API: la de `compulab.__version__` (1.0.0).
 
 ## 1. Convenciones
 
@@ -73,11 +73,11 @@ El frontend muestra un texto propio en español o inglés según `code` (`fronte
 | `CLOCK_NOT_SIMULATED` | 409 | Se intentó mover el reloj en un servidor con reloj real. |
 | `INTERNAL_ERROR` | 500 | Error no controlado; se registra con traza y `request_id`. |
 
-Los códigos que corresponden a una excepción de dominio salen de `ERROR_MAPPING` en `src/sglab/web/serializers.py` (`DOMAIN_ERROR` es el valor por defecto); `INVALID_REQUEST`, `AUTHENTICATION_FAILED`, `CLOCK_NOT_SIMULATED`, `INTERNAL_ERROR` y los 404 de rutas, reservas, CSV y endpoints de demo salen de `routes.py` y `app.py`.
+Los códigos que corresponden a una excepción de dominio salen de `ERROR_MAPPING` en `src/compulab/web/serializers.py` (`DOMAIN_ERROR` es el valor por defecto); `INVALID_REQUEST`, `AUTHENTICATION_FAILED`, `CLOCK_NOT_SIMULATED`, `INTERNAL_ERROR` y los 404 de rutas, reservas, CSV y endpoints de demo salen de `routes.py` y `app.py`.
 
 ### 1.6 CORS
 
-Solo para desarrollo con Vite. Orígenes permitidos: `SGLAB_CORS_ORIGINS` (por defecto `http://localhost:5173` y `http://127.0.0.1:5173`). Métodos `GET, POST, OPTIONS`; cabecera `Content-Type`; se expone `Content-Disposition`. `OPTIONS` responde 204. En producción la SPA se sirve desde el mismo origen.
+Solo para desarrollo con Vite. Orígenes permitidos: `COMPULAB_CORS_ORIGINS` (por defecto `http://localhost:5173` y `http://127.0.0.1:5173`). Métodos `GET, POST, OPTIONS`; cabecera `Content-Type`; se expone `Content-Disposition`. `OPTIONS` responde 204. En producción la SPA se sirve desde el mismo origen.
 
 ### 1.7 Avisos
 
@@ -115,9 +115,9 @@ Los avisos (`notifications[]`) se escriben en español, con "usted". El frontend
 | POST | `/api/clock/advance` | Demo | 200 |
 | POST | `/api/reset` | Demo | 200 |
 
-`/api/clock/advance` y `/api/reset` responden 404 `NOT_FOUND` si `SGLAB_DEMO_ENDPOINTS=false`.
+`/api/clock/advance` y `/api/reset` responden 404 `NOT_FOUND` si `COMPULAB_DEMO_ENDPOINTS=false`.
 
-## 3. Salud (`src/sglab/web/health.py`)
+## 3. Salud (`src/compulab/web/health.py`)
 
 Ninguna de las dos toma el candado del runtime, así que responden aunque haya una solicitud larga en curso.
 
@@ -126,7 +126,7 @@ Ninguna de las dos toma el candado del runtime, así que responden aunque haya u
 No toca la base de datos. Es el `HEALTHCHECK` del contenedor.
 
 ```json
-{ "status": "ok", "service": "sglab", "version": "1.0.0", "environment": "production", "uptime_seconds": 512.3 }
+{ "status": "ok", "service": "compulab", "version": "1.0.0", "environment": "production", "uptime_seconds": 512.3 }
 ```
 
 ### GET /api/health/ready
@@ -145,14 +145,14 @@ Ejecuta `SELECT 1`. 200 si la base responde, 503 si no.
 
 Con falla: `"status": "unavailable"` y en `database`, `"status": "error"` y `"error": "<clase de la excepción>"`. Con SQLite no hay `schema_version`.
 
-## 4. API (`src/sglab/web/routes.py`)
+## 4. API (`src/compulab/web/routes.py`)
 
 ### POST /api/auth/login
 
 Solicitud:
 
 ```json
-{ "identifier": "C-SUP", "password": "sglab123" }
+{ "identifier": "C-SUP", "password": "compulab123" }
 ```
 
 `identifier` es el ID (`C-SUP`, `C-C1`, `A-01`, `202401001`...) o el correo institucional, sin distinguir mayúsculas. Respuesta 200:
@@ -393,7 +393,7 @@ Vuelve la base a los datos de la demo. Respuesta 200: `{ "status": "reset", "clo
 - `GET /` y cualquier ruta que no empiece con `/api/` y no sea un archivo de `frontend/dist/` devuelven `index.html` (navegación del lado del cliente).
 - Los archivos de `frontend/dist/` se sirven con su tipo MIME, `ETag` y `Last-Modified`, con protección contra rutas fuera del directorio.
 - Si no existe el build, `/` responde una página HTML (o JSON `{"status": "frontend_not_built"}` si el cliente pide JSON) que explica cómo compilarlo.
-- En producción (`SGLAB_ENV=production`) se agregan `Content-Security-Policy`, `Cross-Origin-Opener-Policy: same-origin` y `Permissions-Policy`. La CSP solo permite el mismo origen (`'self'`, más `data:` para imágenes): el frontend no carga fuentes, hojas de estilo ni scripts externos, y el único código en línea permitido es el script de tema de `index.html`, por su hash. En todos los ambientes: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`.
+- En producción (`COMPULAB_ENV=production`) se agregan `Content-Security-Policy`, `Cross-Origin-Opener-Policy: same-origin` y `Permissions-Policy`. La CSP solo permite el mismo origen (`'self'`, más `data:` para imágenes): el frontend no carga fuentes, hojas de estilo ni scripts externos, y el único código en línea permitido es el script de tema de `index.html`, por su hash. En todos los ambientes: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`.
 
 ## 6. Pruebas que cubren el contrato
 

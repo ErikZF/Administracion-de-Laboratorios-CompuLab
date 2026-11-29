@@ -1,6 +1,6 @@
 # 15. Diseño de la base de datos
 
-El esquema de producción es PostgreSQL 14 y está definido en tres migraciones de `db/migrations/`. Lo aplica `sglab.infrastructure.migrations` (ADR-010) y lo usa `sglab.infrastructure.postgres_repos`. Este capítulo describe exactamente lo que hay en esos archivos.
+El esquema de producción es PostgreSQL 14 y está definido en tres migraciones de `db/migrations/`. Lo aplica `compulab.infrastructure.migrations` (ADR-010) y lo usa `compulab.infrastructure.postgres_repos`. Este capítulo describe exactamente lo que hay en esos archivos.
 
 | Migración | Contenido |
 | :--- | :--- |
@@ -217,9 +217,9 @@ La primera es RN-02 (CU04-EXT-3): solo cuentan turnos `SCHEDULED`, igual que en 
 
 | Objeto | Qué hace |
 | :--- | :--- |
-| `sglab_month_is_closed(target_day DATE)` | Función `STABLE` que dice si existe un `monthly_closures` para el año y mes de esa fecha. |
-| `sglab_forbid_closure_mutation()` | Lanza error con SQLSTATE `SG001`. |
-| `sglab_forbid_closed_month_writes()` | Para `shifts` mira `day_date`; para `attendance_records`, `check_in::DATE`. Revisa la fila vieja y la nueva; si cualquiera cae en un mes cerrado, lanza `SG001`. |
+| `compulab_month_is_closed(target_day DATE)` | Función `STABLE` que dice si existe un `monthly_closures` para el año y mes de esa fecha. |
+| `compulab_forbid_closure_mutation()` | Lanza error con SQLSTATE `SG001`. |
+| `compulab_forbid_closed_month_writes()` | Para `shifts` mira `day_date`; para `attendance_records`, `check_in::DATE`. Revisa la fila vieja y la nueva; si cualquiera cae en un mes cerrado, lanza `SG001`. |
 | `trg_monthly_closures_immutable` | `BEFORE UPDATE OR DELETE` en `monthly_closures`. |
 | `trg_payroll_lines_immutable` | `BEFORE UPDATE OR DELETE` en `payroll_lines`. |
 | `trg_shifts_closed_month` | `BEFORE INSERT OR UPDATE OR DELETE` en `shifts`. |
