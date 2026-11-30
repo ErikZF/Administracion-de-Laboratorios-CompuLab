@@ -44,6 +44,7 @@ from compulab.domain.exceptions import (
     MonthClosureError,
     OverlapError,
     ReservationLimitError,
+    StateConflictError,
 )
 from compulab.domain.ports import StudentProfile
 from compulab.domain.value_objects import (
@@ -58,6 +59,7 @@ from compulab.domain.value_objects import (
     TariffPolicy,
     TimeSlot,
 )
+from compulab.infrastructure.notifications import SentNotification
 
 logger = logging.getLogger("compulab.postgres")
 
@@ -68,6 +70,7 @@ INIT_LOCK_KEY = 74_201_002
 
 # Every application table, for the demo reset (TRUNCATE skips row triggers).
 APP_TABLES = (
+    "notifications",
     "payroll_lines",
     "monthly_closures",
     "attendance_records",
@@ -96,6 +99,12 @@ _UNIQUE_MESSAGES: dict[str, tuple[type[DomainError], str]] = {
         "The student already has an active or checked-in reservation.",
     ),
     "monthly_closures_pkey": (MonthClosureError, "That month has already been closed."),
+    "shifts_pkey": (StateConflictError, "A shift with that ID already exists."),
+    "reservations_pkey": (StateConflictError, "A reservation with that ID already exists."),
+    "attendance_records_pkey": (
+        StateConflictError,
+        "An attendance record with that ID already exists.",
+    ),
     "uq_attendance_open_per_assistant": (
         InvariantViolationError,
         "The assistant already has an open attendance record.",
@@ -185,6 +194,7 @@ class PostgresDatabase:
         )
         self._row_factory = dict_row
         self._lock = threading.RLock()
+        self._tx_depth = 0
         self._conn: Any = None
         with self._lock:
             self._connection()
@@ -194,6 +204,24 @@ class PostgresDatabase:
     @property
     def lock(self) -> threading.RLock:
         return self._lock
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Execute multiple repository mutations in a single atomic transaction."""
+        psycopg = self._psycopg
+        with self._lock:
+            conn = self._connection()
+            self._tx_depth += 1
+            try:
+                with conn.transaction():
+                    yield
+            except psycopg.Error as exc:
+                translated = translate_db_error(exc)
+                if translated is exc:
+                    raise
+                raise translated from exc
+            finally:
+                self._tx_depth -= 1
 
     def _connection(self) -> Any:
         conn = self._conn
@@ -218,7 +246,7 @@ class PostgresDatabase:
                 try:
                     return operation(conn)
                 except psycopg.OperationalError:
-                    if attempt == 1 and conn.broken:
+                    if attempt == 1 and conn.broken and self._tx_depth == 0:
                         continue
                     raise
                 except psycopg.Error as exc:
@@ -609,6 +637,23 @@ class PostgresShiftRepository:
             key=lambda s: (s.slot.end_datetime(), s.shift_id),
         )
 
+    def insert(self, shift: Shift) -> None:
+        """Insert a new shift without overwriting an existing one."""
+        self._db.execute(
+            "INSERT INTO shifts (shift_id, lab_id, assistant_id, day_date, start_time, end_time, "
+            "status, accepted_outside_availability) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                shift.shift_id,
+                shift.lab_id,
+                shift.assistant_id,
+                shift.slot.day_date,
+                _minutes(shift.slot.start_time),
+                _minutes(shift.slot.end_time),
+                shift.status.value,
+                shift.accepted_outside_availability,
+            ),
+        )
+
     def save(self, shift: Shift) -> None:
         self._db.execute(
             "INSERT INTO shifts (shift_id, lab_id, assistant_id, day_date, start_time, end_time, "
@@ -724,6 +769,25 @@ class PostgresReservationRepository:
         )
         return [self._from_row(r) for r in rows]
 
+    def insert(self, reservation: Reservation) -> None:
+        """Insert a new reservation without overwriting an existing one."""
+        self._db.execute(
+            "INSERT INTO reservations (reservation_id, student_id, lab_id, machine_id, day_date, "
+            "start_time, end_time, status, created_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                reservation.reservation_id,
+                reservation.student_id,
+                reservation.lab_id,
+                reservation.machine_id,
+                reservation.slot.day_date,
+                _minutes(reservation.slot.start_time),
+                _minutes(reservation.slot.end_time),
+                reservation.status.value,
+                _seconds(reservation.created_at),
+            ),
+        )
+
     def save(self, reservation: Reservation) -> None:
         self._db.execute(
             "INSERT INTO reservations (reservation_id, student_id, lab_id, machine_id, day_date, "
@@ -787,6 +851,21 @@ class PostgresAttendanceRepository:
             (assistant_id,),
         )
         return [self._from_row(r) for r in rows]
+
+    def insert(self, record: AttendanceRecord) -> None:
+        """Insert a new attendance record without overwriting an existing one."""
+        self._db.execute(
+            "INSERT INTO attendance_records (record_id, shift_id, assistant_id, lab_id, "
+            "check_in, check_out) VALUES (%s, %s, %s, %s, %s, %s)",
+            (
+                record.record_id,
+                record.shift_id,
+                record.assistant_id,
+                record.lab_id,
+                _seconds(record.check_in),
+                _seconds(record.check_out) if record.check_out else None,
+            ),
+        )
 
     def save(self, record: AttendanceRecord) -> None:
         self._db.execute(
@@ -894,6 +973,7 @@ class PostgresMonthlyClosureRepository:
                 base_rate=Money(Decimal(row["base_rate"]), row["currency"]),
                 surcharge_rate=Money(Decimal(row["surcharge_rate"]), row["currency"]),
                 total_pay=Money(Decimal(row["total_pay"]), row["currency"]),
+                student_id=row.get("student_id", ""),
             )
             for row in line_rows
         )
@@ -941,15 +1021,16 @@ class PostgresMonthlyClosureRepository:
                     with conn.cursor() as cur:
                         cur.executemany(
                             "INSERT INTO payroll_lines (year, month, line_no, assistant_id, "
-                            "assistant_name, category, regular_hours, surcharge_hours, "
+                            "student_id, assistant_name, category, regular_hours, surcharge_hours, "
                             "unpaid_excess_hours, base_rate, surcharge_rate, total_pay, currency) "
-                            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                             [
                                 (
                                     closure.year,
                                     closure.month,
                                     line_no,
                                     line.assistant_id,
+                                    line.student_id,
                                     line.assistant_name,
                                     line.category.value,
                                     line.regular_hours,
@@ -965,3 +1046,50 @@ class PostgresMonthlyClosureRepository:
                         )
 
         self._db.run(op)
+
+
+class PostgresNotificationAdapter:
+    """PostgreSQL-backed notification adapter shared across Gunicorn workers."""
+
+    def __init__(self, db: PostgresDatabase) -> None:
+        self._db = db
+
+    def notify(self, recipient_id: str, subject: str, body: str) -> None:
+        self._db.execute(
+            "INSERT INTO notifications (recipient_id, subject, body) VALUES (%s, %s, %s)",
+            (recipient_id, subject, body),
+        )
+
+    @property
+    def sent(self) -> list[SentNotification]:
+        rows = self._db.fetchall(
+            "SELECT recipient_id, subject, body FROM notifications ORDER BY id"
+        )
+        return [
+            SentNotification(
+                recipient_id=row["recipient_id"],
+                subject=row["subject"],
+                body=row["body"],
+            )
+            for row in rows
+        ]
+
+    def list_for_recipient(self, recipient_id: str) -> list[SentNotification]:
+        rows = self._db.fetchall(
+            "SELECT recipient_id, subject, body FROM notifications "
+            "WHERE recipient_id = %s ORDER BY id",
+            (recipient_id,),
+        )
+        return [
+            SentNotification(
+                recipient_id=row["recipient_id"],
+                subject=row["subject"],
+                body=row["body"],
+            )
+            for row in rows
+        ]
+
+    for_recipient = list_for_recipient
+
+    def clear(self) -> None:
+        self._db.execute("DELETE FROM notifications")

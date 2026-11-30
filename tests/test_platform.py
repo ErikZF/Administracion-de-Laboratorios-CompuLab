@@ -49,7 +49,7 @@ class PersistenceHelpersTests(unittest.TestCase):
 class MigrationFilesTests(unittest.TestCase):
     def test_repository_migrations_are_well_formed(self) -> None:
         migrations = discover_migrations(REPO_ROOT / "db" / "migrations")
-        self.assertGreaterEqual(len(migrations), 3)
+        self.assertGreaterEqual(len(migrations), 4)
         versions = [m.version for m in migrations]
         self.assertEqual(versions, sorted(versions, key=int))
         self.assertEqual(migrations[0].version, "001")
@@ -78,8 +78,17 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.backend, "sqlite")
         self.assertTrue(settings.seed)
         self.assertTrue(settings.use_real_clock)
+        self.assertTrue(settings.demo_endpoints)
+        self.assertFalse(settings.demo_staff)
         self.assertEqual(settings.log_format, "text")
         self.assertIn("http://localhost:5173", settings.cors_origins)
+
+    def test_production_defaults_disable_demo_endpoints_and_demo_staff(self) -> None:
+        settings = Settings.from_env({"COMPULAB_ENV": "production"})
+        self.assertTrue(settings.is_production)
+        self.assertFalse(settings.demo_endpoints)
+        self.assertFalse(settings.demo_staff)
+        self.assertNotIn("secret_key", settings.describe())
 
     def test_production_postgres_configuration(self) -> None:
         settings = Settings.from_env(
@@ -97,6 +106,8 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.backend, "postgresql")
         self.assertFalse(settings.seed)
         self.assertFalse(settings.use_real_clock)
+        self.assertFalse(settings.demo_endpoints)
+        self.assertFalse(settings.demo_staff)
         self.assertEqual(settings.log_format, "json")
         self.assertEqual(settings.log_level, "WARNING")
         self.assertEqual(settings.cors_origins, ("https://compulab.tec.ac.cr", "https://otro.tec.ac.cr"))
@@ -238,6 +249,122 @@ class ProductionModeTests(unittest.TestCase):
         # Malformed bodies are still reported as such.
         bad = client.post("/api/clock/advance", data="{", content_type="application/json")
         self.assertEqual(bad.status_code, 400)
+
+
+class SqliteStoreIntegrityTests(unittest.TestCase):
+    """Verify SQLite UoW transactions, FKs, strict insert(), notifications, and student_id."""
+
+    def test_uow_transaction_insert_fks_notifications_and_payroll_student_id(self) -> None:
+        from datetime import date, datetime, time
+        from decimal import Decimal
+
+        from compulab.domain.entities import (
+            Assistant,
+            AttendanceRecord,
+            Laboratory,
+            Machine,
+            MonthlyClosure,
+            MonthlyPayrollLine,
+            Reservation,
+            Shift,
+        )
+        from compulab.domain.exceptions import (
+            InvariantViolationError,
+            MonthClosureError,
+            StateConflictError,
+        )
+        from compulab.domain.value_objects import (
+            AssistantCategory,
+            Money,
+            TariffPolicy,
+            TimeSlot,
+        )
+        from compulab.infrastructure.persistence import open_sqlite_store
+
+        store = open_sqlite_store(":memory:")
+        self.addCleanup(store.close)
+
+        store.lab_repo.save(Laboratory("LAB-1", "Lab 1", "Cartago", 10))
+        store.assistant_repo.save(
+            Assistant("A-1", "2024001", "Ana", AssistantCategory.CATEGORY_A, Decimal("12"))
+        )
+        store.machine_repo.save(Machine("M-1", "LAB-1", "PC01"))
+
+        # Strict insert rejects duplicate PKs and enforces FKs
+        sh = Shift("SH-1", "LAB-1", "A-1", TimeSlot(date(2026, 11, 2), time(8, 0), time(12, 0)))
+        store.shift_repo.insert(sh)
+        with self.assertRaises(StateConflictError):
+            store.shift_repo.insert(sh)
+        with self.assertRaises(InvariantViolationError):
+            store.shift_repo.insert(
+                Shift("SH-BAD", "LAB-NOPE", "A-1", TimeSlot(date(2026, 11, 2), time(13, 0), time(15, 0)))
+            )
+
+        res = Reservation(
+            "RES-1",
+            "LAB-1",
+            "M-1",
+            "202401001",
+            TimeSlot(date(2026, 11, 2), time(8, 0), time(10, 0)),
+            created_at=datetime(2026, 11, 1, 8, 0),
+        )
+        store.reservation_repo.insert(res)
+        with self.assertRaises(StateConflictError):
+            store.reservation_repo.insert(res)
+
+        att = AttendanceRecord("AR-1", "SH-1", "A-1", "LAB-1", datetime(2026, 11, 2, 8, 0))
+        store.attendance_repo.insert(att)
+        with self.assertRaises(StateConflictError):
+            store.attendance_repo.insert(att)
+
+        # MonthlyClosure persists student_id and rejects duplicate saves
+        policy = TariffPolicy("TP-1", date(2026, 1, 1), Money("2200"), Money("2750"), Decimal("25"))
+        store.tariff_policy_repo.save(policy)
+        line = MonthlyPayrollLine(
+            "A-1",
+            "Ana",
+            AssistantCategory.CATEGORY_A,
+            Decimal("4"),
+            Decimal("0"),
+            Decimal("0"),
+            Money("2200"),
+            Money("2750"),
+            Money("8800"),
+            student_id="2024001",
+        )
+        closure = MonthlyClosure(
+            2026,
+            10,
+            datetime(2026, 11, 1, 9, 0),
+            "C-SUP",
+            policy,
+            (line,),
+            Money("8800"),
+            Decimal("0"),
+            "BECAS-2026-10",
+        )
+        store.closure_repo.save(closure)
+        reloaded = store.closure_repo.get_by_month(2026, 10)
+        self.assertIsNotNone(reloaded)
+        assert reloaded is not None
+        self.assertEqual(reloaded.lines[0].student_id, "2024001")
+        with self.assertRaises(MonthClosureError):
+            store.closure_repo.save(closure)
+
+        # Persistent notifications + UoW rollback
+        store.notifications.notify("U-1", "S1", "B1")
+        store.notifications.notify("U-2", "S2", "B2")
+        self.assertEqual(len(store.notifications.list_for_recipient("U-1")), 1)
+        with self.assertRaises(RuntimeError):
+            with store.db.transaction():
+                store.notifications.notify("U-3", "S3", "B3")
+                raise RuntimeError("force rollback")
+        self.assertEqual(len(store.notifications.sent), 2)
+
+        # clear_all respects FK order
+        store.db.clear_all()
+        self.assertEqual(store.lab_repo.list_all(), [])
+        self.assertEqual(store.notifications.sent, [])
 
 
 if __name__ == "__main__":

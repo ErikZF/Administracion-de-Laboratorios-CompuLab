@@ -39,6 +39,9 @@ jobs:
       - name: Lint (ruff)
         run: python -m ruff check --output-format=github .
 
+      - name: Format check (ruff)
+        run: python -m ruff format --check .
+
       - name: Fitness functions and test suite
         # FF-01 layer dependencies, FF-02 domain purity, FF-03 encapsulation + unittest.
         # PostgreSQL tests are skipped here (no database); see postgres-integration.

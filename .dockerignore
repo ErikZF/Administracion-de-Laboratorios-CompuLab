@@ -24,7 +24,6 @@ docs
 contracts
 tests
 scripts
-lab_azul.html
 docker-compose*.yml
 compose*.yml
 Makefile

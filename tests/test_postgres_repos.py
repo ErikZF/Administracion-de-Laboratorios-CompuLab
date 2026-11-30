@@ -39,6 +39,7 @@ from compulab.domain.exceptions import (
     MonthClosureError,
     OverlapError,
     ReservationLimitError,
+    StateConflictError,
 )
 from compulab.domain.ports import StudentProfile
 from compulab.domain.value_objects import (
@@ -337,6 +338,40 @@ class RepositoryRoundTripTests(PostgresTestCase):
         self.assertEqual(self.db.get_meta("missing", "default"), "default")
         self.assertEqual(self.db.get_meta_many(["known", "missing"]), {"known": [[2026, 10]]})
 
+    def test_notifications_and_strict_insert_duplicate_rejection(self) -> None:
+        self._seed_basics()
+        s = self.store
+        s.notifications.notify("U-1", "Asunto 1", "Cuerpo 1")
+        s.notifications.notify("U-2", "Asunto 2", "Cuerpo 2")
+        self.assertEqual(len(s.notifications.sent), 2)
+        self.assertEqual(
+            [n.subject for n in s.notifications.list_for_recipient("U-1")],
+            ["Asunto 1"],
+        )
+
+        day = date(2026, 11, 2)
+        shift = Shift("SH-INS-1", "LAB-A", "A-01", TimeSlot(day, time(8, 0), time(10, 0)))
+        s.shift_repo.insert(shift)
+        with self.assertRaises(StateConflictError):
+            s.shift_repo.insert(shift)
+
+        res = Reservation(
+            "RES-INS-1",
+            "LAB-A",
+            "M-A-01",
+            "S1",
+            TimeSlot(day, time(8, 0), time(10, 0)),
+            created_at=datetime(2026, 11, 1, 8, 0),
+        )
+        s.reservation_repo.insert(res)
+        with self.assertRaises(StateConflictError):
+            s.reservation_repo.insert(res)
+
+        att = AttendanceRecord("AR-INS-1", "SH-INS-1", "A-01", "LAB-A", datetime(2026, 11, 2, 8, 0))
+        s.attendance_repo.insert(att)
+        with self.assertRaises(StateConflictError):
+            s.attendance_repo.insert(att)
+
 
 class IntegrityConstraintTests(PostgresTestCase):
     def test_overlapping_shifts_for_one_assistant_are_rejected_across_labs(self) -> None:
@@ -391,6 +426,7 @@ class IntegrityConstraintTests(PostgresTestCase):
             Money("2200"),
             Money("2750"),
             Money("8250"),
+            student_id="202310142",
         )
         closure = MonthlyClosure(
             2026, 10, datetime(2026, 11, 1, 8, 30, 15), "C-SUP", policy, (line,), Money("8250"),
@@ -405,6 +441,7 @@ class IntegrityConstraintTests(PostgresTestCase):
         self.assertEqual(loaded.total_excess_hours, Decimal("0.3333333333333333333333333333"))
         self.assertEqual(loaded.tariff_policy.policy_id, "TP-2")
         self.assertEqual(loaded.lines[0].surcharge_hours, Decimal("3"))
+        self.assertEqual(loaded.lines[0].student_id, "202310142")
         self.assertEqual(loaded.closed_at, datetime(2026, 11, 1, 8, 30, 15))
         self.assertEqual(loaded.export_reference, "BECAS-2026-10")
 
@@ -484,9 +521,22 @@ class WebOnPostgresTests(PostgresTestCase):
         self.addCleanup(pg_app.config["COMPULAB_RUNTIME"].store.close)
         return pg_app.test_client(), sqlite_app.test_client()
 
-    def _same(self, pg, lite, method: str, path: str, body: dict | None = None) -> dict:  # type: ignore[no-untyped-def]
-        pg_resp = getattr(pg, method)(path, json=body) if body is not None else getattr(pg, method)(path)
-        lite_resp = getattr(lite, method)(path, json=body) if body is not None else getattr(lite, method)(path)
+    def _auth(self, client, identifier: str) -> dict[str, str]:  # type: ignore[no-untyped-def]
+        resp = client.post("/api/auth/login", json={"identifier": identifier, "password": "compulab123"})
+        self.assertEqual(resp.status_code, 200)
+        return {"Authorization": f"Bearer {resp.get_json()['token']}"}
+
+    def _same(  # type: ignore[no-untyped-def]
+        self, pg, lite, method: str, path: str, body: dict | None = None, *, actor: str | None = None
+    ) -> dict:
+        pg_headers = self._auth(pg, actor) if actor else {}
+        lite_headers = self._auth(lite, actor) if actor else {}
+        if body is not None:
+            pg_resp = getattr(pg, method)(path, json=body, headers=pg_headers)
+            lite_resp = getattr(lite, method)(path, json=body, headers=lite_headers)
+        else:
+            pg_resp = getattr(pg, method)(path, headers=pg_headers)
+            lite_resp = getattr(lite, method)(path, headers=lite_headers)
         self.assertEqual(pg_resp.status_code, lite_resp.status_code, path)
         self.assertEqual(pg_resp.get_json(), lite_resp.get_json(), path)
         return pg_resp.get_json()
@@ -501,6 +551,7 @@ class WebOnPostgresTests(PostgresTestCase):
             "post",
             "/api/shifts/assign",
             {
+                "shift_id": "SH-PARITY-1",
                 "coordinator_id": "C-C1",
                 "lab_id": "LAB-C1",
                 "assistant_id": "A-01",
@@ -508,6 +559,7 @@ class WebOnPostgresTests(PostgresTestCase):
                 "start_time": "13:00",
                 "end_time": "15:00",
             },
+            actor="C-C1",
         )
         # Outside availability, accepted by the assistant: the flag must survive the
         # round trip on both backends (SQLite used to drop it).
@@ -517,6 +569,7 @@ class WebOnPostgresTests(PostgresTestCase):
             "post",
             "/api/shifts/assign",
             {
+                "shift_id": "SH-PARITY-2",
                 "coordinator_id": "C-C2",
                 "lab_id": "LAB-C2",
                 "assistant_id": "A-02",
@@ -525,6 +578,7 @@ class WebOnPostgresTests(PostgresTestCase):
                 "end_time": "12:00",
                 "assistant_accepted_override": True,
             },
+            actor="C-C2",
         )
         self.assertTrue(override["shift"]["accepted_outside_availability"])
         reloaded = self._same(pg, lite, "get", "/api/state")
@@ -539,6 +593,7 @@ class WebOnPostgresTests(PostgresTestCase):
             "post",
             "/api/reservations",
             {
+                "reservation_id": "RES-PARITY-1",
                 "lab_id": "LAB-C1",
                 "machine_id": "M-C1-02",
                 "student_id": "202401001",
@@ -546,22 +601,49 @@ class WebOnPostgresTests(PostgresTestCase):
                 "start_time": "09:00",
                 "end_time": "11:00",
             },
+            actor="202401001",
         )
         self._same(pg, lite, "post", "/api/reservations/release-noshows", {})
-        self._same(pg, lite, "post", "/api/machines/toggle-status", {"machine_id": "M-C1-03", "actor_id": "A-01"})
-        self._same(pg, lite, "post", "/api/payroll/close", {"year": 2026, "month": 10, "coordinator_id": "C-SUP"})
-        again = self._same(pg, lite, "post", "/api/payroll/close", {"year": 2026, "month": 10, "coordinator_id": "C-SUP"})
+        self._same(
+            pg,
+            lite,
+            "post",
+            "/api/machines/toggle-status",
+            {"machine_id": "M-C1-03", "actor_id": "A-01"},
+            actor="A-01",
+        )
+        self._same(
+            pg,
+            lite,
+            "post",
+            "/api/payroll/close",
+            {"year": 2026, "month": 10, "coordinator_id": "C-SUP"},
+            actor="C-SUP",
+        )
+        again = self._same(
+            pg,
+            lite,
+            "post",
+            "/api/payroll/close",
+            {"year": 2026, "month": 10, "coordinator_id": "C-SUP"},
+            actor="C-SUP",
+        )
         self.assertEqual(again["code"], "MONTH_CLOSURE_ERROR")
         self._same(pg, lite, "post", "/api/clock/advance", {"hours": 2})
-        self._same(pg, lite, "get", "/api/state")
-        self._same(pg, lite, "get", "/api/payroll/export?year=2026&month=10")
+        self._same(pg, lite, "get", "/api/state", actor="C-SUP")
+        self._same(pg, lite, "get", "/api/payroll/export?year=2026&month=10", actor="C-SUP")
         # 12:30: the morning shifts nobody checked in become UNCOVERED on both backends.
         self._same(pg, lite, "post", "/api/clock/advance", {"hours": 2})
-        after_noon = self._same(pg, lite, "get", "/api/state")
+        after_noon = self._same(pg, lite, "get", "/api/state", actor="C-SUP")
         self.assertEqual(
             next(s for s in after_noon["shifts"] if s["shift_id"] == "SH-101")["status"], "UNCOVERED"
         )
-        self._same(pg, lite, "post", "/api/auth/login", {"identifier": "C-SUP", "password": "compulab123"})
+        pg_login = pg.post("/api/auth/login", json={"identifier": "C-SUP", "password": "compulab123"})
+        lite_login = lite.post("/api/auth/login", json={"identifier": "C-SUP", "password": "compulab123"})
+        self.assertEqual(pg_login.status_code, 200)
+        self.assertEqual(lite_login.status_code, 200)
+        self.assertTrue(pg_login.get_json().get("token"))
+        self.assertTrue(lite_login.get_json().get("token"))
         self._same(pg, lite, "post", "/api/reset", {})
         self._same(pg, lite, "get", "/api/state")
 
@@ -583,23 +665,34 @@ class WebOnPostgresTests(PostgresTestCase):
         self.addCleanup(worker_a.config["COMPULAB_RUNTIME"].store.close)
         self.addCleanup(worker_b.config["COMPULAB_RUNTIME"].store.close)
         a, b = worker_a.test_client(), worker_b.test_client()
+        sup_a = self._auth(a, "C-SUP")
+        sup_b = self._auth(b, "C-SUP")
 
         self.assertEqual(
-            a.post("/api/payroll/close", json={"year": 2026, "month": 10, "coordinator_id": "C-SUP"}).status_code,
+            a.post(
+                "/api/payroll/close",
+                json={"year": 2026, "month": 10, "coordinator_id": "C-SUP"},
+                headers=sup_a,
+            ).status_code,
             200,
         )
         self.assertEqual(a.post("/api/clock/advance", json={"minutes": 30}).status_code, 200)
-        state_b = b.get("/api/state").get_json()
+        state_b = b.get("/api/state", headers=sup_b).get_json()
         self.assertEqual(state_b["clock"], "2026-11-01T09:00:00")
         self.assertEqual([c["period"] for c in state_b["closures"]], ["2026-10"])
-        conflict = b.post("/api/payroll/close", json={"year": 2026, "month": 10, "coordinator_id": "C-SUP"})
+        self.assertGreaterEqual(len(state_b["notifications"]), 1)
+        conflict = b.post(
+            "/api/payroll/close",
+            json={"year": 2026, "month": 10, "coordinator_id": "C-SUP"},
+            headers=sup_b,
+        )
         self.assertEqual(conflict.status_code, 409)
         # Worker B never saw the export: it regenerates the CSV from the stored closure.
-        csv_resp = b.get("/api/payroll/export?year=2026&month=10")
+        csv_resp = b.get("/api/payroll/export?year=2026&month=10", headers=sup_b)
         self.assertEqual(csv_resp.status_code, 200)
         self.assertEqual(
             csv_resp.get_data(as_text=True),
-            a.get("/api/payroll/export?year=2026&month=10").get_data(as_text=True),
+            a.get("/api/payroll/export?year=2026&month=10", headers=sup_a).get_data(as_text=True),
         )
         self.assertIn("TOTAL", csv_resp.get_data(as_text=True))
 

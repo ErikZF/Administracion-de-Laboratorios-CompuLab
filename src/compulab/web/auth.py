@@ -1,10 +1,47 @@
-"""Demo authentication credential verification for CompuLab web API."""
+"""Authentication credential verification and signed Bearer tokens for CompuLab web API."""
 
 from dataclasses import dataclass
+
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from compulab.domain.value_objects import CoordinatorRole
 from compulab.web.seed import AppContainer
+
+_AUTH_TOKEN_SALT = "compulab-auth-v1"
+
+
+def issue_auth_token(secret_key: str, role: str, persona_id: str) -> str:
+    """Issue a signed, timed Bearer token for an authenticated persona."""
+    from itsdangerous import URLSafeTimedSerializer
+
+    serializer = URLSafeTimedSerializer(secret_key, salt=_AUTH_TOKEN_SALT)
+    return serializer.dumps({"role": role, "persona_id": persona_id})
+
+
+def verify_auth_token(
+    secret_key: str,
+    token: str,
+    max_age: int = 28800,
+) -> dict[str, str] | None:
+    """Verify a signed Bearer token and return {'role', 'persona_id'} or None."""
+    if not token or not isinstance(token, str):
+        return None
+    from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+
+    serializer = URLSafeTimedSerializer(secret_key, salt=_AUTH_TOKEN_SALT)
+    try:
+        data = serializer.loads(token, max_age=max_age)
+    except (BadSignature, SignatureExpired):
+        return None
+    if (
+        not isinstance(data, dict)
+        or not isinstance(data.get("role"), str)
+        or not isinstance(data.get("persona_id"), str)
+        or not data["role"]
+        or not data["persona_id"]
+    ):
+        return None
+    return {"role": data["role"], "persona_id": data["persona_id"]}
 
 # Standard demo password for seeded accounts (never exposed via /api/state).
 DEFAULT_DEMO_PASSWORD = "compulab123"

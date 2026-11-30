@@ -27,6 +27,7 @@ from compulab.infrastructure.sqlite_repos import (
     SqliteLaboratoryRepository,
     SqliteMachineRepository,
     SqliteMonthlyClosureRepository,
+    SqliteNotificationAdapter,
     SqliteReservationRepository,
     SqliteShiftRepository,
     SqliteTariffPolicyRepository,
@@ -70,6 +71,7 @@ class PersistenceStore:
     tariff_policy_repo: Any
     closure_repo: Any
     clock_factory: Callable[[Any, datetime], Any]
+    notifications: Any = None
 
     @property
     def shared(self) -> bool:
@@ -100,6 +102,7 @@ def open_sqlite_store(db_path: Path | str) -> PersistenceStore:
         tariff_policy_repo=SqliteTariffPolicyRepository(db),
         closure_repo=SqliteMonthlyClosureRepository(db),
         clock_factory=SqliteClock,
+        notifications=SqliteNotificationAdapter(db),
     )
 
 
@@ -137,6 +140,7 @@ def open_postgres_store(
         tariff_policy_repo=pg.PostgresTariffPolicyRepository(db),
         closure_repo=pg.PostgresMonthlyClosureRepository(db),
         clock_factory=pg.PostgresClock,
+        notifications=pg.PostgresNotificationAdapter(db),
     )
 
 

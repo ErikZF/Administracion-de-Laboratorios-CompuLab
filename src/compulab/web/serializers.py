@@ -8,6 +8,7 @@ from http import HTTPStatus
 from pathlib import Path
 import threading
 from typing import Any
+import uuid
 
 from compulab.domain.entities import (
     AttendanceRecord,
@@ -146,6 +147,7 @@ def serialize_payroll_line(line: MonthlyPayrollLine) -> dict[str, Any]:
     """Serialize a MonthlyPayrollLine into a PayrollLineDTO dict."""
     return {
         "assistant_id": line.assistant_id,
+        "student_id": line.student_id,
         "assistant_name": line.assistant_name,
         "category": line.category.value,
         "regular_hours": decimal_to_float(line.regular_hours),
@@ -209,13 +211,18 @@ def collect_attendance(container: AppContainer, now_date: date) -> list[Attendan
     return sorted(seen.values(), key=lambda r: (r.check_in, r.record_id))
 
 
-def build_state_payload(container: AppContainer) -> dict[str, Any]:
+def build_state_payload(
+    container: AppContainer,
+    viewer_persona_id: str | None = None,
+    viewer_role: str | None = None,
+) -> dict[str, Any]:
     """Build the complete JSON-serializable state snapshot for GET /api/state."""
     now = container.clock.now()
     now_date = now.date()
     now_time = now.time()
     iso_year, iso_week = now_date.isocalendar()[:2]
     current_week = (iso_year, iso_week)
+    redact_emails = viewer_persona_id is None or viewer_role == "student"
 
     labs = sorted(container.lab_repo.list_all(), key=lambda lab: lab.lab_id)
     coordinators = sorted(
@@ -342,7 +349,7 @@ def build_state_payload(container: AppContainer) -> dict[str, Any]:
                 "assistant_id": assistant.assistant_id,
                 "student_id": assistant.student_id,
                 "full_name": assistant.full_name,
-                "email": assistant.email,
+                "email": "" if redact_emails else assistant.email,
                 "category": assistant.category.value,
                 "weekly_hours_cap": decimal_to_float(assistant.weekly_hours_cap),
                 "assigned_hours_current_week": decimal_to_float(assigned_week_hours),
@@ -376,7 +383,15 @@ def build_state_payload(container: AppContainer) -> dict[str, Any]:
             {
                 "student_id": student.student_id,
                 "full_name": student.full_name,
-                "email": student.email,
+                "email": (
+                    student.email
+                    if (
+                        not redact_emails
+                        and viewer_role in ("coordinator", "support")
+                    )
+                    or student.student_id == viewer_persona_id
+                    else ""
+                ),
                 "active": student.active,
                 "weekly_hours_used": decimal_to_float(weekly_hours),
                 "weekly_hours_limit": 6.0,
@@ -415,6 +430,16 @@ def build_state_payload(container: AppContainer) -> dict[str, Any]:
     eligible_no_shows = sum(1 for r in all_reservations if r.is_no_show(now))
     active_reservations = sum(1 for r in all_reservations if r.is_occupying())
 
+    if viewer_persona_id is None:
+        visible_notifications: list[Any] = []
+    else:
+        list_for_recipient = getattr(container.notifications, "list_for_recipient", None)
+        if callable(list_for_recipient):
+            visible_notifications = list(list_for_recipient(viewer_persona_id))
+        else:
+            sent_list = getattr(container.notifications, "sent", [])
+            visible_notifications = [n for n in sent_list if n.recipient_id == viewer_persona_id]
+
     return {
         "clock": now.isoformat(timespec="seconds"),
         "clock_display": now.strftime("%Y-%m-%d %H:%M"),
@@ -428,7 +453,7 @@ def build_state_payload(container: AppContainer) -> dict[str, Any]:
             {
                 "coordinator_id": c.coordinator_id,
                 "full_name": c.full_name,
-                "email": c.email,
+                "email": "" if redact_emails else c.email,
                 "role": c.role.value,
                 "assigned_lab_id": c.assigned_lab_id,
             }
@@ -451,7 +476,7 @@ def build_state_payload(container: AppContainer) -> dict[str, Any]:
                 "subject": n.subject,
                 "body": n.body,
             }
-            for idx, n in enumerate(container.notifications.sent)
+            for idx, n in enumerate(visible_notifications)
         ],
         "metrics": {
             "total_labs": len(labs),
@@ -467,38 +492,22 @@ def build_state_payload(container: AppContainer) -> dict[str, Any]:
     }
 
 
-def next_shift_id(container: AppContainer, now_date: date) -> str:
-    """Generate the next sequential SH-{n} identifier."""
-    shifts = collect_all_shifts(container, now_date)
-    max_num = 100
-    for shift in shifts:
-        if shift.shift_id.startswith("SH-"):
-            suffix = shift.shift_id[3:]
-            if suffix.isdigit():
-                max_num = max(max_num, int(suffix))
-    return f"SH-{max_num + 1}"
+def next_shift_id(container: AppContainer | None = None, now_date: date | None = None) -> str:
+    """Generate a collision-free UUID-based shift identifier."""
+    del container, now_date
+    return f"SH-{uuid.uuid4().hex[:12].upper()}"
 
 
-def next_reservation_id(container: AppContainer) -> str:
-    """Generate the next sequential RES-{n} identifier."""
-    max_num = 100
-    for res in container.reservation_repo.list_all():
-        if res.reservation_id.startswith("RES-"):
-            suffix = res.reservation_id[4:]
-            if suffix.isdigit():
-                max_num = max(max_num, int(suffix))
-    return f"RES-{max_num + 1}"
+def next_reservation_id(container: AppContainer | None = None) -> str:
+    """Generate a collision-free UUID-based reservation identifier."""
+    del container
+    return f"RES-{uuid.uuid4().hex[:12].upper()}"
 
 
-def next_attendance_id(container: AppContainer, now_date: date) -> str:
-    """Generate the next sequential AR-{n} identifier."""
-    max_num = 100
-    for rec in collect_attendance(container, now_date):
-        if rec.record_id.startswith("AR-"):
-            suffix = rec.record_id[3:]
-            if suffix.isdigit():
-                max_num = max(max_num, int(suffix))
-    return f"AR-{max_num + 1}"
+def next_attendance_id(container: AppContainer | None = None, now_date: date | None = None) -> str:
+    """Generate a collision-free UUID-based attendance record identifier."""
+    del container, now_date
+    return f"AR-{uuid.uuid4().hex[:12].upper()}"
 
 
 def parse_date(raw: Any, field_name: str) -> date:
@@ -530,12 +539,14 @@ class CompuLabRuntime:
         *,
         database_url: str | None = None,
         seed: bool = True,
+        demo_staff: bool = False,
         store: PersistenceStore | None = None,
         store_options: dict[str, Any] | None = None,
     ) -> None:
         self.lock = threading.RLock()
         self._db_path: Path | str = db_path if db_path is not None else DEFAULT_DB_PATH
         self._use_real_clock = use_real_clock
+        self._demo_staff = demo_staff
         self.store: PersistenceStore = store or open_store(
             database_url, self._db_path, **(store_options or {})
         )
@@ -543,6 +554,7 @@ class CompuLabRuntime:
             self.store,
             use_real_clock=self._use_real_clock,
             seed=seed,
+            demo_staff=self._demo_staff,
         )
         self.frontend_dir = frontend_dir or DEFAULT_FRONTEND_DIR
 
@@ -557,6 +569,7 @@ class CompuLabRuntime:
                 self.store,
                 reset=True,
                 use_real_clock=self._use_real_clock,
+                demo_staff=self._demo_staff,
             )
             return self.container
 

@@ -96,6 +96,8 @@ class Settings:
     seed: bool = True
     use_real_clock: bool = False
     demo_endpoints: bool = True
+    demo_staff: bool = False
+    secret_key: str = "compulab-dev-secret-change-in-prod"
     cors_origins: tuple[str, ...] = DEFAULT_CORS_ORIGINS
     log_level: str = "INFO"
     log_format: str = "text"
@@ -136,6 +138,7 @@ class Settings:
             "seed": self.seed,
             "clock": "real" if self.use_real_clock else "demo",
             "demo_endpoints": self.demo_endpoints,
+            "demo_staff": self.demo_staff,
             "cors_origins": list(self.cors_origins),
             "trust_proxy": self.trust_proxy,
         }
@@ -154,13 +157,20 @@ class Settings:
             else DEFAULT_CORS_ORIGINS
         )
         frontend_raw = env.get("COMPULAB_FRONTEND_DIR", "").strip()
+        secret_key = (
+            env.get("COMPULAB_SECRET_KEY", "").strip()
+            or "compulab-dev-secret-change-in-prod"
+        )
+        seed_enabled = _bool(env, "COMPULAB_SEED", True)
         return cls(
             env=app_env,
             database_url=database_url,
             sqlite_path=env.get("COMPULAB_SQLITE_PATH", "").strip() or DEFAULT_DB_PATH,
-            seed=_bool(env, "COMPULAB_SEED", True),
+            seed=seed_enabled,
             use_real_clock=clock == "real",
-            demo_endpoints=_bool(env, "COMPULAB_DEMO_ENDPOINTS", True),
+            demo_endpoints=_bool(env, "COMPULAB_DEMO_ENDPOINTS", app_env != "production"),
+            demo_staff=_bool(env, "COMPULAB_DEMO_STAFF", app_env != "production" and seed_enabled),
+            secret_key=secret_key,
             cors_origins=cors_origins,
             log_level=_choice(env, "COMPULAB_LOG_LEVEL", LOG_LEVELS, "INFO"),
             log_format=_choice(

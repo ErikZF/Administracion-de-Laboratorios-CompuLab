@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 import logging
+import random
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -11,6 +12,7 @@ from compulab.application.use_cases import (
     AssignShiftUseCase,
     ChangeMachineStatusUseCase,
     CloseMonthUseCase,
+    ManageReservationUseCase,
     MarkUncoveredShiftsUseCase,
     RecordAttendanceUseCase,
     ReleaseNoShowReservationsUseCase,
@@ -26,7 +28,24 @@ from compulab.domain.entities import (
     Shift,
 )
 from compulab.domain.exceptions import DomainError
-from compulab.domain.ports import ExportedPayrollArtifact, StudentProfile
+from compulab.domain.ports import (
+    AssistantRepository,
+    AttendanceRepository,
+    BecasFileExportPort,
+    ClockPort,
+    CoordinatorRepository,
+    ExportedPayrollArtifact,
+    IdentityDirectoryPort,
+    LaboratoryRepository,
+    MachineRepository,
+    MonthlyClosureRepository,
+    NotificationPort,
+    ReservationRepository,
+    ShiftRepository,
+    StudentProfile,
+    TariffPolicyRepository,
+    UnitOfWork,
+)
 from compulab.domain.services import ShiftAssignmentDomainService
 from compulab.domain.value_objects import (
     AssistantCategory,
@@ -40,7 +59,7 @@ from compulab.domain.value_objects import (
     TariffPolicy,
     TimeSlot,
 )
-from compulab.infrastructure.directory import FakeIdentityDirectory
+from compulab.infrastructure.directory import StaticIdentityDirectory
 from compulab.infrastructure.exporters import CsvBecasFileExporter
 from compulab.infrastructure.fake_clock import FakeClock, SystemClock
 from compulab.infrastructure.in_memory_repos import (
@@ -54,7 +73,7 @@ from compulab.infrastructure.in_memory_repos import (
     InMemoryShiftRepository,
     InMemoryTariffPolicyRepository,
 )
-from compulab.infrastructure.notifications import SpyNotificationAdapter
+from compulab.infrastructure.notifications import InMemoryNotificationAdapter
 from compulab.infrastructure.persistence import PersistenceStore, open_sqlite_store
 
 logger = logging.getLogger("compulab.seed")
@@ -67,21 +86,22 @@ DEFAULT_DB_PATH = Path(__file__).resolve().parents[3] / "data" / "compulab.db"
 class AppContainer:
     """Wired CompuLab dependencies, repositories, adapters, and use cases."""
 
-    coordinator_repo: Any
-    lab_repo: Any
-    assistant_repo: Any
-    shift_repo: Any
-    machine_repo: Any
-    reservation_repo: Any
-    attendance_repo: Any
-    tariff_policy_repo: Any
-    closure_repo: Any
-    clock: Any
-    notifications: SpyNotificationAdapter
-    exporter: CsvBecasFileExporter
-    identity_directory: FakeIdentityDirectory
+    coordinator_repo: CoordinatorRepository
+    lab_repo: LaboratoryRepository
+    assistant_repo: AssistantRepository
+    shift_repo: ShiftRepository
+    machine_repo: MachineRepository
+    reservation_repo: ReservationRepository
+    attendance_repo: AttendanceRepository
+    tariff_policy_repo: TariffPolicyRepository
+    closure_repo: MonthlyClosureRepository
+    clock: ClockPort
+    notifications: NotificationPort
+    exporter: BecasFileExportPort
+    identity_directory: IdentityDirectoryPort
     assign_shift_uc: AssignShiftUseCase
     reserve_machine_uc: ReserveMachineUseCase
+    manage_reservation_uc: ManageReservationUseCase
     release_noshows_uc: ReleaseNoShowReservationsUseCase
     close_month_uc: CloseMonthUseCase
     mark_uncovered_uc: MarkUncoveredShiftsUseCase
@@ -119,15 +139,16 @@ def _build_machines_for_lab(
 
 def _build_mark_uncovered_uc(
     *,
-    shift_repo: Any,
-    attendance_repo: Any,
-    coordinator_repo: Any,
-    reservation_repo: Any,
-    lab_repo: Any,
-    assistant_repo: Any,
-    closure_repo: Any,
-    clock: Any,
-    notifications: SpyNotificationAdapter | None,
+    shift_repo: ShiftRepository,
+    attendance_repo: AttendanceRepository,
+    coordinator_repo: CoordinatorRepository,
+    reservation_repo: ReservationRepository,
+    lab_repo: LaboratoryRepository,
+    assistant_repo: AssistantRepository,
+    closure_repo: MonthlyClosureRepository,
+    clock: ClockPort,
+    notifications: NotificationPort | None,
+    uow: UnitOfWork | None = None,
 ) -> MarkUncoveredShiftsUseCase:
     return MarkUncoveredShiftsUseCase(
         shift_repo=shift_repo,
@@ -139,6 +160,7 @@ def _build_mark_uncovered_uc(
         lab_repo=lab_repo,
         assistant_repo=assistant_repo,
         closure_repo=closure_repo,
+        uow=uow,
     )
 
 
@@ -155,7 +177,7 @@ def create_seeded_container(initial_time: datetime | None = None) -> AppContaine
     closure_repo = InMemoryMonthlyClosureRepository()
 
     clock = FakeClock(initial_time or DEFAULT_INITIAL_TIME)
-    notifications = SpyNotificationAdapter()
+    notifications = InMemoryNotificationAdapter()
     exporter = CsvBecasFileExporter()
 
     students = (
@@ -169,14 +191,14 @@ def create_seeded_container(initial_time: datetime | None = None) -> AppContaine
         StudentProfile("202405310", "Gabriel Mora", "gmora@estudiantec.cr", active=True),
         StudentProfile("202099999", "Nicolás Brenes (Inactivo)", "nbrenes@estudiantec.cr", active=False),
     )
-    identity_directory = FakeIdentityDirectory(list(students))
+    identity_directory = StaticIdentityDirectory(list(students))
 
-    # 4 Laboratories across 2 campuses (Cartago & San José)
+    # 4 Laboratories across 2 campuses (3 in Cartago, 1 in San Carlos)
     labs = (
-        Laboratory("LAB-C1", "Laboratorio 1 (B3-101)", "Campus Central Cartago", 24),
-        Laboratory("LAB-C2", "Laboratorio 2 (B3-102)", "Campus Central Cartago", 20),
-        Laboratory("LAB-SJ2", "Laboratorio 4 (Edificio A-202)", "Centro Académico San José", 32),
-        Laboratory("LAB-SJ1", "Laboratorio 3 (Edificio A-201)", "Centro Académico San José", 18),
+        Laboratory("LAB-C1", "Lab Rojo", "Campus Central Cartago (B3)", 24),
+        Laboratory("LAB-C2", "Lab Azul", "Campus Central Cartago (B3)", 20),
+        Laboratory("LAB-SJ2", "Tierra Media", "Campus Central Cartago (B3)", 32),
+        Laboratory("LAB-SJ1", "Laboratorio Computación", "Campus Tecnológico Local San Carlos", 18),
     )
     for lab in labs:
         lab_repo.save(lab)
@@ -413,6 +435,9 @@ def create_seeded_container(initial_time: datetime | None = None) -> AppContaine
         shift_repo=shift_repo,
         attendance_repo=attendance_repo,
         clock_port=clock,
+        closure_repo=closure_repo,
+        coordinator_repo=coordinator_repo,
+        notification_port=notifications,
     )
     reserve_machine_uc = ReserveMachineUseCase(
         lab_repo=lab_repo,
@@ -423,10 +448,22 @@ def create_seeded_container(initial_time: datetime | None = None) -> AppContaine
         identity_directory=identity_directory,
         notification_port=notifications,
     )
+    manage_reservation_uc = ManageReservationUseCase(
+        reservation_repo=reservation_repo,
+        shift_repo=shift_repo,
+        attendance_repo=attendance_repo,
+        assistant_repo=assistant_repo,
+        coordinator_repo=coordinator_repo,
+        clock_port=clock,
+    )
     release_noshows_uc = ReleaseNoShowReservationsUseCase(
         reservation_repo=reservation_repo,
         clock_port=clock,
         notification_port=notifications,
+        shift_repo=shift_repo,
+        attendance_repo=attendance_repo,
+        lab_repo=lab_repo,
+        coordinator_repo=coordinator_repo,
     )
     close_month_uc = CloseMonthUseCase(
         coordinator_repo=coordinator_repo,
@@ -467,6 +504,7 @@ def create_seeded_container(initial_time: datetime | None = None) -> AppContaine
         identity_directory=identity_directory,
         assign_shift_uc=assign_shift_uc,
         reserve_machine_uc=reserve_machine_uc,
+        manage_reservation_uc=manage_reservation_uc,
         release_noshows_uc=release_noshows_uc,
         close_month_uc=close_month_uc,
         mark_uncovered_uc=mark_uncovered_uc,
@@ -574,6 +612,7 @@ def ensure_real_schedules(
     coverage_ids = {p.assistant_id for personas in COVERAGE_PERSONAS.values() for p in personas}
     all_assistants = container.assistant_repo.list_all()
     pools: dict[str, tuple[Laboratory, list[Assistant]]] = {}
+    created_coverage_ids: list[str] = []
     for lab_id, personas in COVERAGE_PERSONAS.items():
         lab = container.lab_repo.get_by_id(lab_id)
         if lab is None:
@@ -590,9 +629,23 @@ def ensure_real_schedules(
             if assistant is None:
                 assistant = _coverage_assistant(lab_id, persona)
                 container.assistant_repo.save(assistant)
+                created_coverage_ids.append(persona.assistant_id)
             pool.append(assistant)
         pools[lab_id] = (lab, pool)
 
+    if created_coverage_ids and container.db is not None:
+        try:
+            from compulab.web.auth import get_default_password_hashes
+
+            default_hash = get_default_password_hashes().get("assistant")
+            if default_hash:
+                container.db.save_credentials(
+                    {aid: ("assistant", default_hash) for aid in created_coverage_ids}
+                )
+        except Exception:
+            pass
+
+    rng = random.Random()
     now = container.clock.now()
     week_cache: dict[tuple[str, int, int], list[Shift]] = {}
 
@@ -628,12 +681,12 @@ def ensure_real_schedules(
                     slot = TimeSlot(day, start, end)
                     if slot.end_datetime() <= now:
                         continue
-                    candidates = sorted(
-                        (a for a in pool if a.status == AssistantStatus.ACTIVE),
+                    candidates = [a for a in pool if a.status == AssistantStatus.ACTIVE]
+                    rng.shuffle(candidates)
+                    candidates.sort(
                         key=lambda a: (
                             1 if a.assistant_id in coverage_ids else 0,
                             week_hours(a.assistant_id, iso_year, iso_week),
-                            a.assistant_id,
                         ),
                     )
                     for assistant in candidates:
@@ -713,6 +766,7 @@ def create_sqlite_container(
     reset: bool = False,
     use_real_clock: bool = False,
     seed: bool = True,
+    demo_staff: bool = False,
 ) -> AppContainer:
     """Build an AppContainer backed by SQLite repositories, seeding if empty or reset."""
     resolved_path = db_path if db_path is not None else DEFAULT_DB_PATH
@@ -722,6 +776,7 @@ def create_sqlite_container(
         reset=reset,
         use_real_clock=use_real_clock,
         seed=seed,
+        demo_staff=demo_staff,
     )
 
 
@@ -897,6 +952,7 @@ def create_persistent_container(
     reset: bool = False,
     use_real_clock: bool = False,
     seed: bool = True,
+    demo_staff: bool = False,
 ) -> AppContainer:
     """Build an AppContainer on any persistent store (SQLite or PostgreSQL).
 
@@ -943,12 +999,15 @@ def create_persistent_container(
         for pair in db.get_meta("closed_months", [])
     ]
 
-    clock: Any = (
+    clock: ClockPort = (
         SystemClock() if use_real_clock else store.make_clock(initial_time or DEFAULT_INITIAL_TIME)
     )
-    notifications = SpyNotificationAdapter()
+    notifications: NotificationPort = (
+        store.notifications if store.notifications is not None else InMemoryNotificationAdapter()
+    )
     exporter = CsvBecasFileExporter()
-    identity_directory = FakeIdentityDirectory(list(students))
+    identity_directory = StaticIdentityDirectory(list(students))
+    uow: UnitOfWork | None = db if callable(getattr(db, "transaction", None)) else None
 
     assign_shift_uc = AssignShiftUseCase(
         coordinator_repo=coordinator_repo,
@@ -968,12 +1027,16 @@ def create_persistent_container(
         clock_port=clock,
         notification_port=notifications,
         lab_repo=lab_repo,
+        uow=uow,
     )
     record_attendance_uc = RecordAttendanceUseCase(
         assistant_repo=assistant_repo,
         shift_repo=shift_repo,
         attendance_repo=attendance_repo,
         clock_port=clock,
+        closure_repo=closure_repo,
+        coordinator_repo=coordinator_repo,
+        notification_port=notifications,
     )
     reserve_machine_uc = ReserveMachineUseCase(
         lab_repo=lab_repo,
@@ -984,10 +1047,23 @@ def create_persistent_container(
         identity_directory=identity_directory,
         notification_port=notifications,
     )
+    manage_reservation_uc = ManageReservationUseCase(
+        reservation_repo=reservation_repo,
+        shift_repo=shift_repo,
+        attendance_repo=attendance_repo,
+        assistant_repo=assistant_repo,
+        coordinator_repo=coordinator_repo,
+        clock_port=clock,
+        uow=uow,
+    )
     release_noshows_uc = ReleaseNoShowReservationsUseCase(
         reservation_repo=reservation_repo,
         clock_port=clock,
         notification_port=notifications,
+        shift_repo=shift_repo,
+        attendance_repo=attendance_repo,
+        lab_repo=lab_repo,
+        coordinator_repo=coordinator_repo,
     )
     close_month_uc = CloseMonthUseCase(
         coordinator_repo=coordinator_repo,
@@ -999,6 +1075,7 @@ def create_persistent_container(
         notification_port=notifications,
         clock_port=clock,
         shift_repo=shift_repo,
+        uow=uow,
     )
     mark_uncovered_uc = _build_mark_uncovered_uc(
         shift_repo=shift_repo,
@@ -1010,6 +1087,7 @@ def create_persistent_container(
         closure_repo=closure_repo,
         clock=clock,
         notifications=notifications,
+        uow=uow,
     )
 
     container = AppContainer(
@@ -1028,6 +1106,7 @@ def create_persistent_container(
         identity_directory=identity_directory,
         assign_shift_uc=assign_shift_uc,
         reserve_machine_uc=reserve_machine_uc,
+        manage_reservation_uc=manage_reservation_uc,
         release_noshows_uc=release_noshows_uc,
         close_month_uc=close_month_uc,
         mark_uncovered_uc=mark_uncovered_uc,
@@ -1040,7 +1119,7 @@ def create_persistent_container(
         db=db,
     )
     with db.init_lock():
-        if use_real_clock and db.is_seeded():
+        if use_real_clock and seed and demo_staff and db.is_seeded():
             ensure_real_schedules(container, clock.now().date(), days=45)
         settle_expired_reservations(container)
     return container

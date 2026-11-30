@@ -1,5 +1,5 @@
 # Ruff (open-source linter) configuration, used by CI: `ruff check .`
-target-version = "py310"
+target-version = "py311"
 line-length = 120
 extend-exclude = ["frontend", "data"]
 

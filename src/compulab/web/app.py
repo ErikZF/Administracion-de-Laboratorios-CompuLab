@@ -73,7 +73,7 @@ def _apply_cors_headers(
         response.headers["Access-Control-Allow-Origin"] = origin
         response.headers["Vary"] = "Origin"
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
-        response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
         response.headers["Access-Control-Expose-Headers"] = "Content-Disposition"
     return response
 
@@ -108,6 +108,7 @@ def create_app(
         use_real_clock=cfg.use_real_clock,
         database_url=cfg.database_url,
         seed=cfg.seed,
+        demo_staff=cfg.demo_staff,
         store_options=cfg.store_options(),
     )
     if cfg.is_production and cfg.seed:

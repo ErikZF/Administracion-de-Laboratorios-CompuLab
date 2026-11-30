@@ -23,6 +23,11 @@ from compulab.domain.entities import (
     Reservation,
     Shift,
 )
+from compulab.domain.exceptions import (
+    InvariantViolationError,
+    MonthClosureError,
+    StateConflictError,
+)
 from compulab.domain.ports import StudentProfile
 from compulab.domain.value_objects import (
     AssistantCategory,
@@ -36,6 +41,7 @@ from compulab.domain.value_objects import (
     TariffPolicy,
     TimeSlot,
 )
+from compulab.infrastructure.notifications import SentNotification
 
 
 _MISSING = object()
@@ -54,6 +60,7 @@ class SqliteDatabase:
         if not self._is_memory:
             Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._tx_depth = 0
         self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         with self._lock:
@@ -70,23 +77,48 @@ class SqliteDatabase:
     def conn(self) -> sqlite3.Connection:
         return self._conn
 
+    def commit_if_autocommit(self) -> None:
+        """Commit immediately unless an outer UnitOfWork transaction is active."""
+        if self._tx_depth == 0:
+            self._conn.commit()
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Execute multiple repository mutations in a single atomic SQLite transaction."""
+        with self._lock:
+            outer = self._tx_depth == 0
+            if outer and not self._conn.in_transaction:
+                self._conn.execute("BEGIN")
+            self._tx_depth += 1
+            try:
+                yield
+            except BaseException:
+                self._tx_depth -= 1
+                if outer and self._conn.in_transaction:
+                    self._conn.rollback()
+                raise
+            else:
+                self._tx_depth -= 1
+                if outer and self._conn.in_transaction:
+                    self._conn.commit()
+
     def init_schema(self) -> None:
         with self._lock:
             self._conn.executescript(
                 """
-                CREATE TABLE IF NOT EXISTS coordinators (
-                    coordinator_id TEXT PRIMARY KEY,
-                    full_name TEXT NOT NULL,
-                    role TEXT NOT NULL,
-                    assigned_lab_id TEXT,
-                    email TEXT NOT NULL DEFAULT ''
-                );
-
                 CREATE TABLE IF NOT EXISTS laboratories (
                     lab_id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
                     campus TEXT NOT NULL,
                     capacity INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS coordinators (
+                    coordinator_id TEXT PRIMARY KEY,
+                    full_name TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    assigned_lab_id TEXT REFERENCES laboratories(lab_id) ON DELETE RESTRICT,
+                    email TEXT NOT NULL DEFAULT ''
                 );
 
                 CREATE TABLE IF NOT EXISTS assistants (
@@ -100,10 +132,17 @@ class SqliteDatabase:
                     email TEXT NOT NULL DEFAULT ''
                 );
 
+                CREATE TABLE IF NOT EXISTS machines (
+                    machine_id TEXT PRIMARY KEY,
+                    lab_id TEXT NOT NULL REFERENCES laboratories(lab_id) ON DELETE RESTRICT,
+                    code TEXT NOT NULL,
+                    status TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS shifts (
                     shift_id TEXT PRIMARY KEY,
-                    lab_id TEXT NOT NULL,
-                    assistant_id TEXT NOT NULL,
+                    lab_id TEXT NOT NULL REFERENCES laboratories(lab_id) ON DELETE RESTRICT,
+                    assistant_id TEXT NOT NULL REFERENCES assistants(assistant_id) ON DELETE RESTRICT,
                     day_date TEXT NOT NULL,
                     start_time TEXT NOT NULL,
                     end_time TEXT NOT NULL,
@@ -111,18 +150,11 @@ class SqliteDatabase:
                     accepted_outside_availability INTEGER NOT NULL DEFAULT 0
                 );
 
-                CREATE TABLE IF NOT EXISTS machines (
-                    machine_id TEXT PRIMARY KEY,
-                    lab_id TEXT NOT NULL,
-                    code TEXT NOT NULL,
-                    status TEXT NOT NULL
-                );
-
                 CREATE TABLE IF NOT EXISTS reservations (
                     reservation_id TEXT PRIMARY KEY,
                     student_id TEXT NOT NULL,
-                    lab_id TEXT NOT NULL,
-                    machine_id TEXT NOT NULL,
+                    lab_id TEXT NOT NULL REFERENCES laboratories(lab_id) ON DELETE RESTRICT,
+                    machine_id TEXT NOT NULL REFERENCES machines(machine_id) ON DELETE RESTRICT,
                     day_date TEXT NOT NULL,
                     start_time TEXT NOT NULL,
                     end_time TEXT NOT NULL,
@@ -133,9 +165,9 @@ class SqliteDatabase:
 
                 CREATE TABLE IF NOT EXISTS attendance_records (
                     record_id TEXT PRIMARY KEY,
-                    shift_id TEXT NOT NULL,
-                    assistant_id TEXT NOT NULL,
-                    lab_id TEXT NOT NULL,
+                    shift_id TEXT NOT NULL REFERENCES shifts(shift_id) ON DELETE RESTRICT,
+                    assistant_id TEXT NOT NULL REFERENCES assistants(assistant_id) ON DELETE RESTRICT,
+                    lab_id TEXT NOT NULL REFERENCES laboratories(lab_id) ON DELETE RESTRICT,
                     check_in TEXT NOT NULL,
                     check_out TEXT
                 );
@@ -152,6 +184,7 @@ class SqliteDatabase:
                 CREATE TABLE IF NOT EXISTS monthly_closures (
                     year INTEGER NOT NULL,
                     month INTEGER NOT NULL,
+                    tariff_policy_id TEXT REFERENCES tariff_policies(policy_id) ON DELETE RESTRICT,
                     payload_json TEXT NOT NULL,
                     PRIMARY KEY (year, month)
                 );
@@ -172,6 +205,17 @@ class SqliteDatabase:
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS notifications (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    recipient_id TEXT NOT NULL,
+                    subject TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_notifications_recipient
+                    ON notifications (recipient_id, id);
                 """
             )
             for table in ("coordinators", "assistants"):
@@ -192,6 +236,14 @@ class SqliteDatabase:
                 self._conn.execute(
                     "ALTER TABLE shifts ADD COLUMN accepted_outside_availability "
                     "INTEGER NOT NULL DEFAULT 0"
+                )
+            closure_cols = {
+                row["name"]
+                for row in self._conn.execute("PRAGMA table_info(monthly_closures)").fetchall()
+            }
+            if "tariff_policy_id" not in closure_cols:
+                self._conn.execute(
+                    "ALTER TABLE monthly_closures ADD COLUMN tariff_policy_id TEXT"
                 )
             self._conn.commit()
 
@@ -220,16 +272,18 @@ class SqliteDatabase:
             return bool(row and row["cnt"] > 0)
 
     def clear_all(self) -> None:
+        # Delete child tables before parent tables so PRAGMA foreign_keys = ON holds.
         tables = (
-            "coordinators",
-            "laboratories",
-            "assistants",
+            "notifications",
+            "attendance_records",
+            "reservations",
             "shifts",
             "machines",
-            "reservations",
-            "attendance_records",
-            "tariff_policies",
             "monthly_closures",
+            "coordinators",
+            "assistants",
+            "laboratories",
+            "tariff_policies",
             "students",
             "auth_credentials",
             "app_meta",
@@ -237,7 +291,7 @@ class SqliteDatabase:
         with self._lock:
             for table in tables:
                 self._conn.execute(f"DELETE FROM {table}")
-            self._conn.commit()
+            self.commit_if_autocommit()
 
     def set_meta(self, key: str, value: Any) -> None:
         encoded = json.dumps(value)
@@ -247,7 +301,7 @@ class SqliteDatabase:
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (key, encoded),
             )
-            self._conn.commit()
+            self.commit_if_autocommit()
 
     def get_meta(self, key: str, default: Any = None) -> Any:
         with self._lock:
@@ -278,7 +332,7 @@ class SqliteDatabase:
                     for s in students
                 ],
             )
-            self._conn.commit()
+            self.commit_if_autocommit()
 
     def load_students(self) -> tuple[StudentProfile, ...]:
         with self._lock:
@@ -302,7 +356,7 @@ class SqliteDatabase:
                 "ON CONFLICT(user_id) DO UPDATE SET password_hash = excluded.password_hash",
                 list(credentials.items()),
             )
-            self._conn.commit()
+            self.commit_if_autocommit()
 
     def get_password_hash(self, user_id: str) -> str | None:
         with self._lock:
@@ -389,7 +443,7 @@ class SqliteCoordinatorRepository:
                     coordinator.email,
                 ),
             )
-            self._db.conn.commit()
+            self._db.commit_if_autocommit()
 
 
 class SqliteLaboratoryRepository:
@@ -435,7 +489,7 @@ class SqliteLaboratoryRepository:
                     laboratory.total_machines,
                 ),
             )
-            self._db.conn.commit()
+            self._db.commit_if_autocommit()
 
 
 class SqliteAssistantRepository:
@@ -522,7 +576,7 @@ class SqliteAssistantRepository:
                     assistant.email,
                 ),
             )
-            self._db.conn.commit()
+            self._db.commit_if_autocommit()
 
 
 class SqliteShiftRepository:
@@ -591,6 +645,32 @@ class SqliteShiftRepository:
             key=lambda s: (s.slot.end_datetime(), s.shift_id),
         )
 
+    def insert(self, shift: Shift) -> None:
+        """Insert a new shift without overwriting an existing one."""
+        with self._db.lock:
+            try:
+                self._db.conn.execute(
+                    "INSERT INTO shifts (shift_id, lab_id, assistant_id, day_date, start_time, end_time, "
+                    "status, accepted_outside_availability) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        shift.shift_id,
+                        shift.lab_id,
+                        shift.assistant_id,
+                        shift.slot.day_date.isoformat(),
+                        shift.slot.start_time.isoformat(timespec="minutes"),
+                        shift.slot.end_time.isoformat(timespec="minutes"),
+                        shift.status.value,
+                        1 if shift.accepted_outside_availability else 0,
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                msg = str(exc)
+                if "UNIQUE" in msg or "PRIMARY KEY" in msg:
+                    raise StateConflictError(f"Shift {shift.shift_id} already exists.") from exc
+                raise InvariantViolationError(f"Shift integrity error: {msg}") from exc
+            self._db.commit_if_autocommit()
+
     def save(self, shift: Shift) -> None:
         with self._db.lock:
             self._db.conn.execute(
@@ -613,7 +693,7 @@ class SqliteShiftRepository:
                     1 if shift.accepted_outside_availability else 0,
                 ),
             )
-            self._db.conn.commit()
+            self._db.commit_if_autocommit()
 
 
 class SqliteMachineRepository:
@@ -655,7 +735,7 @@ class SqliteMachineRepository:
                 "code = excluded.code, status = excluded.status",
                 (machine.machine_id, machine.lab_id, machine.code, machine.status.value),
             )
-            self._db.conn.commit()
+            self._db.commit_if_autocommit()
 
 
 class SqliteReservationRepository:
@@ -724,6 +804,36 @@ class SqliteReservationRepository:
             ).fetchall()
             return [self._from_row(r) for r in rows]
 
+    def insert(self, reservation: Reservation) -> None:
+        """Insert a new reservation without overwriting an existing one."""
+        with self._db.lock:
+            try:
+                self._db.conn.execute(
+                    "INSERT INTO reservations "
+                    "(reservation_id, student_id, lab_id, machine_id, day_date, start_time, end_time, status, checked_in_at, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        reservation.reservation_id,
+                        reservation.student_id,
+                        reservation.lab_id,
+                        reservation.machine_id,
+                        reservation.slot.day_date.isoformat(),
+                        reservation.slot.start_time.isoformat(timespec="minutes"),
+                        reservation.slot.end_time.isoformat(timespec="minutes"),
+                        reservation.status.value,
+                        None,
+                        reservation.created_at.isoformat(timespec="seconds"),
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                msg = str(exc)
+                if "UNIQUE" in msg or "PRIMARY KEY" in msg:
+                    raise StateConflictError(
+                        f"Reservation {reservation.reservation_id} already exists."
+                    ) from exc
+                raise InvariantViolationError(f"Reservation integrity error: {msg}") from exc
+            self._db.commit_if_autocommit()
+
     def save(self, reservation: Reservation) -> None:
         with self._db.lock:
             self._db.conn.execute(
@@ -748,7 +858,7 @@ class SqliteReservationRepository:
                     reservation.created_at.isoformat(timespec="seconds"),
                 ),
             )
-            self._db.conn.commit()
+            self._db.commit_if_autocommit()
 
 
 class SqliteAttendanceRepository:
@@ -795,6 +905,33 @@ class SqliteAttendanceRepository:
             ).fetchall()
             return [self._from_row(r) for r in rows]
 
+    def insert(self, record: AttendanceRecord) -> None:
+        """Insert a new attendance record without overwriting an existing one."""
+        with self._db.lock:
+            try:
+                self._db.conn.execute(
+                    "INSERT INTO attendance_records (record_id, shift_id, assistant_id, lab_id, check_in, check_out) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        record.record_id,
+                        record.shift_id,
+                        record.assistant_id,
+                        record.lab_id,
+                        record.check_in.isoformat(timespec="seconds"),
+                        record.check_out.isoformat(timespec="seconds")
+                        if record.check_out
+                        else None,
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                msg = str(exc)
+                if "UNIQUE" in msg or "PRIMARY KEY" in msg:
+                    raise StateConflictError(
+                        f"Attendance record {record.record_id} already exists."
+                    ) from exc
+                raise InvariantViolationError(f"Attendance integrity error: {msg}") from exc
+            self._db.commit_if_autocommit()
+
     def save(self, record: AttendanceRecord) -> None:
         with self._db.lock:
             self._db.conn.execute(
@@ -814,7 +951,7 @@ class SqliteAttendanceRepository:
                     else None,
                 ),
             )
-            self._db.conn.commit()
+            self._db.commit_if_autocommit()
 
 
 class SqliteTariffPolicyRepository:
@@ -861,7 +998,7 @@ class SqliteTariffPolicyRepository:
                     str(policy.surcharge_percent),
                 ),
             )
-            self._db.conn.commit()
+            self._db.commit_if_autocommit()
 
 
 class SqliteMonthlyClosureRepository:
@@ -896,6 +1033,7 @@ class SqliteMonthlyClosureRepository:
                 "lines": [
                     {
                         "assistant_id": line.assistant_id,
+                        "student_id": line.student_id,
                         "assistant_name": line.assistant_name,
                         "category": line.category.value,
                         "regular_hours": str(line.regular_hours),
@@ -948,6 +1086,7 @@ class SqliteMonthlyClosureRepository:
                 total_pay=Money(
                     Decimal(line["total_pay"]["amount"]), line["total_pay"]["currency"]
                 ),
+                student_id=line.get("student_id", ""),
             )
             for line in d["lines"]
         )
@@ -976,9 +1115,71 @@ class SqliteMonthlyClosureRepository:
     def save(self, closure: MonthlyClosure) -> None:
         payload = self._serialize_closure(closure)
         with self._db.lock:
+            try:
+                self._db.conn.execute(
+                    "INSERT INTO monthly_closures (year, month, tariff_policy_id, payload_json) "
+                    "VALUES (?, ?, ?, ?)",
+                    (closure.year, closure.month, closure.tariff_policy.policy_id, payload),
+                )
+            except sqlite3.IntegrityError as exc:
+                msg = str(exc)
+                if "UNIQUE" in msg or "PRIMARY KEY" in msg:
+                    raise MonthClosureError(
+                        f"Month {closure.year:04d}-{closure.month:02d} has already been closed."
+                    ) from exc
+                raise InvariantViolationError(f"Monthly closure integrity error: {msg}") from exc
+            self._db.commit_if_autocommit()
+
+
+class SqliteNotificationAdapter:
+    """SQLite-backed notification adapter so notifications persist across restarts."""
+
+    def __init__(self, db: SqliteDatabase) -> None:
+        self._db = db
+
+    def notify(self, recipient_id: str, subject: str, body: str) -> None:
+        with self._db.lock:
             self._db.conn.execute(
-                "INSERT INTO monthly_closures (year, month, payload_json) VALUES (?, ?, ?) "
-                "ON CONFLICT(year, month) DO UPDATE SET payload_json = excluded.payload_json",
-                (closure.year, closure.month, payload),
+                "INSERT INTO notifications (recipient_id, subject, body, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                (recipient_id, subject, body, datetime.now().isoformat(timespec="seconds")),
             )
-            self._db.conn.commit()
+            self._db.commit_if_autocommit()
+
+    @property
+    def sent(self) -> list[SentNotification]:
+        with self._db.lock:
+            rows = self._db.conn.execute(
+                "SELECT recipient_id, subject, body FROM notifications ORDER BY id"
+            ).fetchall()
+            return [
+                SentNotification(
+                    recipient_id=row["recipient_id"],
+                    subject=row["subject"],
+                    body=row["body"],
+                )
+                for row in rows
+            ]
+
+    def list_for_recipient(self, recipient_id: str) -> list[SentNotification]:
+        with self._db.lock:
+            rows = self._db.conn.execute(
+                "SELECT recipient_id, subject, body FROM notifications "
+                "WHERE recipient_id = ? ORDER BY id",
+                (recipient_id,),
+            ).fetchall()
+            return [
+                SentNotification(
+                    recipient_id=row["recipient_id"],
+                    subject=row["subject"],
+                    body=row["body"],
+                )
+                for row in rows
+            ]
+
+    for_recipient = list_for_recipient
+
+    def clear(self) -> None:
+        with self._db.lock:
+            self._db.conn.execute("DELETE FROM notifications")
+            self._db.commit_if_autocommit()

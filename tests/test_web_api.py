@@ -21,6 +21,16 @@ class WebApiTests(unittest.TestCase):
         self.addCleanup(self.app.config["COMPULAB_RUNTIME"].store.close)
         self.client = self.app.test_client()
 
+    def _auth_headers(self, identifier: str, client=None) -> dict[str, str]:  # type: ignore[no-untyped-def]
+        c = client or self.client
+        resp = c.post(
+            "/api/auth/login",
+            json={"identifier": identifier, "password": "compulab123"},
+        )
+        self.assertEqual(resp.status_code, 200, f"Login failed for {identifier}: {resp.get_json()}")
+        token = resp.get_json()["token"]
+        return {"Authorization": f"Bearer {token}"}
+
     def test_get_state_returns_seeded_snapshot_with_no_store_header(self) -> None:
         resp = self.client.get("/api/state")
         self.assertEqual(resp.status_code, 200)
@@ -31,12 +41,24 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(data["clock_iso_week"], [2026, 44])
         self.assertEqual(data["metrics"]["total_labs"], 4)
         self.assertEqual(data["metrics"]["total_machines"], 94)
-        # RES-101 (08:00, no check-in) is past its 15-minute grace at 08:30, so it was
-        # released automatically and the student notified (statement 4.1).
+        # Anonymous viewer receives no private notifications and redacted emails.
+        self.assertEqual(data["notifications"], [])
+        self.assertTrue(all(s["email"] == "" for s in data["students"]))
+        # RES-101 (08:00, no check-in) is past its 15-minute grace at 08:30, and SH-101 has no
+        # assistant check-in yet, so A8 cancels RES-101 by system instead of blaming the student.
         self.assertEqual(data["metrics"]["eligible_no_shows_now"], 0)
         res_101 = next(r for r in data["reservations"] if r["reservation_id"] == "RES-101")
-        self.assertEqual(res_101["status"], "RELEASED_NO_SHOW")
-        self.assertTrue(any(n["recipient_id"] == "202401005" for n in data["notifications"]))
+        self.assertEqual(res_101["status"], "CANCELLED_BY_SYSTEM")
+        student_state = self.client.get(
+            "/api/state", headers=self._auth_headers("202401005")
+        ).get_json()
+        self.assertTrue(
+            any(
+                n["recipient_id"] == "202401005"
+                and n["subject"] == "Reserva cancelada: turno sin asistente"
+                for n in student_state["notifications"]
+            )
+        )
         # 11 November shifts + SH-OCT-08 (2026-10-25), the October shift behind
         # attendance ATT-1008, which falls inside the 7-day look-back window.
         self.assertEqual(len(data["shifts"]), 12)
@@ -51,6 +73,7 @@ class WebApiTests(unittest.TestCase):
             self.assertIn("GET", preflight.headers.get("Access-Control-Allow-Methods", ""))
             self.assertIn("POST", preflight.headers.get("Access-Control-Allow-Methods", ""))
             self.assertIn("Content-Type", preflight.headers.get("Access-Control-Allow-Headers", ""))
+            self.assertIn("Authorization", preflight.headers.get("Access-Control-Allow-Headers", ""))
             self.assertEqual(
                 preflight.headers.get("Access-Control-Expose-Headers"),
                 "Content-Disposition",
@@ -70,6 +93,7 @@ class WebApiTests(unittest.TestCase):
     def test_client_supplied_ids_never_overwrite_existing_records(self) -> None:
         shift = self.client.post(
             "/api/shifts/assign",
+            headers=self._auth_headers("C-C1"),
             json={
                 "shift_id": "SH-110",
                 "coordinator_id": "C-C1",
@@ -83,6 +107,7 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(shift.status_code, 409)
         reservation = self.client.post(
             "/api/reservations",
+            headers=self._auth_headers("202401001"),
             json={
                 "reservation_id": "RES-103",
                 "lab_id": "LAB-C1",
@@ -101,22 +126,31 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(res_103["student_id"], "202401003")
 
     def test_malformed_and_non_object_json_return_400(self) -> None:
+        headers = self._auth_headers("C-C1")
         bad_json = self.client.post(
             "/api/shifts/assign",
+            headers=headers,
             data="{invalid",
             content_type="application/json",
         )
         self.assertEqual(bad_json.status_code, 400)
         self.assertEqual(bad_json.get_json()["code"], "INVALID_REQUEST")
 
-        non_obj = self.client.post("/api/shifts/assign", json=["not", "an", "object"])
+        non_obj = self.client.post(
+            "/api/shifts/assign", headers=headers, json=["not", "an", "object"]
+        )
         self.assertEqual(non_obj.status_code, 400)
         self.assertEqual(non_obj.get_json()["code"], "INVALID_REQUEST")
 
     def test_assign_shift_success_and_error_mappings(self) -> None:
-        # Success (auto-generated shift_id)
+        c1_headers = self._auth_headers("C-C1")
+        c2_headers = self._auth_headers("C-C2")
+        sup_headers = self._auth_headers("C-SUP")
+
+        # Success (auto-generated UUID shift_id)
         ok = self.client.post(
             "/api/shifts/assign",
+            headers=c1_headers,
             json={
                 "coordinator_id": "C-C1",
                 "lab_id": "LAB-C1",
@@ -128,13 +162,14 @@ class WebApiTests(unittest.TestCase):
         )
         self.assertEqual(ok.status_code, 201)
         shift = ok.get_json()["shift"]
-        self.assertEqual(shift["shift_id"], "SH-112")
+        self.assertTrue(shift["shift_id"].startswith("SH-"))
         self.assertEqual(shift["status"], "SCHEDULED")
         self.assertEqual(shift["duration_hours"], 4.0)
 
         # Wrong lab coordinator -> 403 AUTHORIZATION_ERROR
         forbidden = self.client.post(
             "/api/shifts/assign",
+            headers=c2_headers,
             json={
                 "coordinator_id": "C-C2",
                 "lab_id": "LAB-C1",
@@ -150,6 +185,7 @@ class WebApiTests(unittest.TestCase):
         # Inactive assistant -> 409 INACTIVE_ASSISTANT
         inactive = self.client.post(
             "/api/shifts/assign",
+            headers=sup_headers,
             json={
                 "coordinator_id": "C-SUP",
                 "lab_id": "LAB-C1",
@@ -165,6 +201,7 @@ class WebApiTests(unittest.TestCase):
         # Overlap -> 409 OVERLAP_ERROR
         overlap = self.client.post(
             "/api/shifts/assign",
+            headers=c1_headers,
             json={
                 "coordinator_id": "C-C1",
                 "lab_id": "LAB-C1",
@@ -180,6 +217,7 @@ class WebApiTests(unittest.TestCase):
         # Weekly cap exceeded (A-01 already has 8h + 4h = 12h in week 45) -> 409 WEEKLY_CAP_EXCEEDED
         cap_exceeded = self.client.post(
             "/api/shifts/assign",
+            headers=c1_headers,
             json={
                 "coordinator_id": "C-C1",
                 "lab_id": "LAB-C1",
@@ -195,6 +233,7 @@ class WebApiTests(unittest.TestCase):
         # Outside availability without override (A-02 has 7h/16h in week 45, no Tue availability) -> 409 AVAILABILITY_REJECTED
         unavail = self.client.post(
             "/api/shifts/assign",
+            headers=c2_headers,
             json={
                 "coordinator_id": "C-C2",
                 "lab_id": "LAB-C2",
@@ -208,9 +247,15 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(unavail.get_json()["code"], "AVAILABILITY_REJECTED")
 
     def test_reservations_lifecycle_noshows_checkin_cancel(self) -> None:
+        s1_headers = self._auth_headers("202401001")
+        s2_headers = self._auth_headers("202401002")
+        s4_headers = self._auth_headers("202401004")
+        a2_headers = self._auth_headers("A-02")
+
         # Create reservation
         created = self.client.post(
             "/api/reservations",
+            headers=s1_headers,
             json={
                 "student_id": "202401001",
                 "lab_id": "LAB-C1",
@@ -222,12 +267,13 @@ class WebApiTests(unittest.TestCase):
         )
         self.assertEqual(created.status_code, 201)
         res = created.get_json()["reservation"]
-        self.assertEqual(res["reservation_id"], "RES-105")
+        self.assertTrue(res["reservation_id"].startswith("RES-"))
         self.assertEqual(res["status"], "ACTIVE")
 
         # Out of service machine -> 409 MACHINE_UNAVAILABLE
         broken = self.client.post(
             "/api/reservations",
+            headers=s1_headers,
             json={
                 "student_id": "202401001",
                 "lab_id": "LAB-C1",
@@ -240,70 +286,101 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(broken.status_code, 409)
         self.assertEqual(broken.get_json()["code"], "MACHINE_UNAVAILABLE")
 
-        # Release no-shows: RES-101 was already released automatically, nothing left
+        # Release no-shows: RES-101 was already settled automatically, nothing left
         released = self.client.post("/api/reservations/release-noshows", json={})
         self.assertEqual(released.status_code, 200)
         self.assertEqual(released.get_json()["released_reservation_ids"], [])
         self.assertEqual(released.get_json()["released_count"], 0)
 
-        # Check-in RES-102
-        checkin = self.client.post("/api/reservations/checkin", json={"reservation_id": "RES-102"})
+        # Check-in RES-102 by on-duty LAB-C2 assistant A-02
+        checkin = self.client.post(
+            "/api/reservations/checkin",
+            headers=a2_headers,
+            json={"reservation_id": "RES-102"},
+        )
         self.assertEqual(checkin.status_code, 200)
         self.assertEqual(checkin.get_json()["reservation"]["status"], "CHECKED_IN")
 
         # Cannot student-cancel a CHECKED_IN reservation -> 400 INVARIANT_VIOLATION
         cancel_checked_in = self.client.post(
-            "/api/reservations/cancel", json={"reservation_id": "RES-102"}
+            "/api/reservations/cancel",
+            headers=s2_headers,
+            json={"reservation_id": "RES-102"},
         )
         self.assertEqual(cancel_checked_in.status_code, 400)
         self.assertEqual(cancel_checked_in.get_json()["code"], "INVARIANT_VIOLATION")
 
         # Complete CHECKED_IN reservation RES-102 -> COMPLETED
         complete = self.client.post(
-            "/api/reservations/complete", json={"reservation_id": "RES-102"}
+            "/api/reservations/complete",
+            headers=a2_headers,
+            json={"reservation_id": "RES-102"},
         )
         self.assertEqual(complete.status_code, 200)
         self.assertEqual(complete.get_json()["reservation"]["status"], "COMPLETED")
 
-        # Cancel RES-104
-        cancel = self.client.post("/api/reservations/cancel", json={"reservation_id": "RES-104"})
+        # Cancel RES-104 by owner student 202401004
+        cancel = self.client.post(
+            "/api/reservations/cancel",
+            headers=s4_headers,
+            json={"reservation_id": "RES-104"},
+        )
         self.assertEqual(cancel.status_code, 200)
         self.assertEqual(cancel.get_json()["reservation"]["status"], "CANCELLED_BY_STUDENT")
 
         # Missing / unknown reservation
         self.assertEqual(
-            self.client.post("/api/reservations/checkin", json={}).status_code,
+            self.client.post("/api/reservations/checkin", headers=a2_headers, json={}).status_code,
             400,
         )
         self.assertEqual(
-            self.client.post("/api/reservations/complete", json={}).status_code,
+            self.client.post("/api/reservations/complete", headers=a2_headers, json={}).status_code,
             400,
         )
         self.assertEqual(
             self.client.post(
-                "/api/reservations/cancel", json={"reservation_id": "RES-999"}
+                "/api/reservations/cancel",
+                headers=s4_headers,
+                json={"reservation_id": "RES-999"},
             ).status_code,
             404,
         )
         self.assertEqual(
             self.client.post(
-                "/api/reservations/complete", json={"reservation_id": "RES-999"}
+                "/api/reservations/complete",
+                headers=a2_headers,
+                json={"reservation_id": "RES-999"},
             ).status_code,
             404,
         )
 
     def test_toggle_machine_status(self) -> None:
-        resp = self.client.post("/api/machines/toggle-status", json={"machine_id": "M-C1-04", "actor_id": "A-01"})
+        a1_headers = self._auth_headers("A-01")
+        a2_headers = self._auth_headers("A-02")
+
+        resp = self.client.post(
+            "/api/machines/toggle-status",
+            headers=a1_headers,
+            json={"machine_id": "M-C1-04", "actor_id": "A-01"},
+        )
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.get_json()["machine"]["status"], "IN_SERVICE")
 
-        resp2 = self.client.post("/api/machines/toggle-status", json={"machine_id": "M-C1-04", "actor_id": "A-01"})
+        resp2 = self.client.post(
+            "/api/machines/toggle-status",
+            headers=a1_headers,
+            json={"machine_id": "M-C1-04", "actor_id": "A-01"},
+        )
         self.assertEqual(resp2.status_code, 200)
         self.assertEqual(resp2.get_json()["machine"]["status"], "OUT_OF_SERVICE")
         self.assertEqual(resp2.get_json()["cancelled_reservation_ids"], [])
 
         # Marking a machine with an ACTIVE reservation OUT_OF_SERVICE cancels it by system
-        resp3 = self.client.post("/api/machines/toggle-status", json={"machine_id": "M-C2-02", "actor_id": "A-02"})
+        resp3 = self.client.post(
+            "/api/machines/toggle-status",
+            headers=a2_headers,
+            json={"machine_id": "M-C2-02", "actor_id": "A-02"},
+        )
         self.assertEqual(resp3.status_code, 200)
         self.assertEqual(resp3.get_json()["machine"]["status"], "OUT_OF_SERVICE")
         self.assertIn("RES-102", resp3.get_json()["cancelled_reservation_ids"])
@@ -312,54 +389,74 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(res_102["status"], "CANCELLED_BY_SYSTEM")
 
         self.assertEqual(
-            self.client.post("/api/machines/toggle-status", json={}).status_code,
+            self.client.post("/api/machines/toggle-status", headers=a1_headers, json={}).status_code,
             400,
         )
         self.assertEqual(
             self.client.post(
-                "/api/machines/toggle-status", json={"machine_id": "M-NOPE", "actor_id": "A-01"}
+                "/api/machines/toggle-status",
+                headers=a1_headers,
+                json={"machine_id": "M-NOPE", "actor_id": "A-01"},
             ).status_code,
             404,
         )
 
     def test_toggle_machine_status_only_by_the_on_duty_assistant_or_a_coordinator(self) -> None:
         url = "/api/machines/toggle-status"
-        missing = self.client.post(url, json={"machine_id": "M-C1-02"})
+        a1_headers = self._auth_headers("A-01")
+        missing = self.client.post(url, headers=a1_headers, json={})
         self.assertEqual(missing.status_code, 400)
         self.assertEqual(missing.get_json()["code"], "INVALID_REQUEST")
 
         # At 08:30 A-01 covers LAB-C1 (SH-101) and A-02 covers LAB-C2 (SH-103).
         for actor in ("A-02", "C-C1", "C-SUP", "202401001"):
             with self.subTest(actor=actor):
-                denied = self.client.post(url, json={"machine_id": "M-C1-02", "actor_id": actor})
+                denied = self.client.post(
+                    url,
+                    headers=self._auth_headers(actor),
+                    json={"machine_id": "M-C1-02", "actor_id": actor},
+                )
                 self.assertEqual(denied.status_code, 403)
                 self.assertEqual(denied.get_json()["code"], "AUTHORIZATION_ERROR")
         state = self.client.get("/api/state").get_json()
         machine = next(m for m in state["machines"] if m["machine_id"] == "M-C1-02")
         self.assertEqual(machine["status"], "IN_SERVICE")
 
-        oos = self.client.post(url, json={"machine_id": "M-C1-02", "actor_id": "A-01"})
+        oos = self.client.post(
+            url, headers=a1_headers, json={"machine_id": "M-C1-02", "actor_id": "A-01"}
+        )
         self.assertEqual(oos.status_code, 200)
         self.assertEqual(set(oos.get_json()), {"machine", "cancelled_reservation_ids", "notifications"})
         self.assertEqual(oos.get_json()["machine"]["status"], "OUT_OF_SERVICE")
 
         # Repaired: the coordinator of another lab may not, the lab's coordinator may.
-        other = self.client.post(url, json={"machine_id": "M-C1-02", "actor_id": "C-C2"})
+        other = self.client.post(
+            url,
+            headers=self._auth_headers("C-C2"),
+            json={"machine_id": "M-C1-02", "actor_id": "C-C2"},
+        )
         self.assertEqual(other.status_code, 403)
-        repaired = self.client.post(url, json={"machine_id": "M-C1-02", "actor_id": "C-C1"})
+        repaired = self.client.post(
+            url,
+            headers=self._auth_headers("C-C1"),
+            json={"machine_id": "M-C1-02", "actor_id": "C-C1"},
+        )
         self.assertEqual(repaired.status_code, 200)
         self.assertEqual(repaired.get_json()["machine"]["status"], "IN_SERVICE")
         self.assertEqual(repaired.get_json()["cancelled_reservation_ids"], [])
 
         # After SH-101 ends (12:00) A-01 is no longer on duty in LAB-C1.
         self.client.post("/api/clock/advance", json={"iso_datetime": "2026-11-01T12:00"})
-        late = self.client.post(url, json={"machine_id": "M-C1-02", "actor_id": "A-01"})
+        late = self.client.post(
+            url, headers=a1_headers, json={"machine_id": "M-C1-02", "actor_id": "A-01"}
+        )
         self.assertEqual(late.status_code, 403)
 
     def test_assign_shift_that_starts_in_the_past_is_rejected(self) -> None:
         # The demo clock is 2026-11-01 08:30; Saturday 2026-10-31 is inside A-02's availability.
         resp = self.client.post(
             "/api/shifts/assign",
+            headers=self._auth_headers("C-C2"),
             json={
                 "coordinator_id": "C-C2",
                 "lab_id": "LAB-C2",
@@ -377,28 +474,37 @@ class WebApiTests(unittest.TestCase):
 
     def test_attendance_mark_input_and_not_found_errors(self) -> None:
         url = "/api/attendance/mark"
+        a1_headers = self._auth_headers("A-01")
         cases = (
             ({"assistant_id": "A-01", "action": "checkin"}, 400, "INVALID_REQUEST"),
             ({"assistant_id": "A-01", "shift_id": "SH-101", "action": "nap"}, 400, "INVALID_REQUEST"),
-            ({"assistant_id": "A-NOPE", "shift_id": "SH-101", "action": "checkin"}, 404, "NOT_FOUND"),
             ({"assistant_id": "A-01", "shift_id": "SH-NOPE", "action": "checkin"}, 404, "NOT_FOUND"),
             ({"assistant_id": "A-01", "action": "checkout"}, 404, "NOT_FOUND"),
         )
         for body, status, code in cases:
             with self.subTest(body=body):
-                resp = self.client.post(url, json=body)
+                resp = self.client.post(url, headers=a1_headers, json=body)
                 self.assertEqual(resp.status_code, status)
                 self.assertEqual(resp.get_json()["code"], code)
 
     def test_noshow_is_released_automatically_after_grace_period(self) -> None:
+        # A-02 checks in to SH-103 (LAB-C2) so the shift IS covered.
+        self.assertEqual(
+            self.client.post(
+                "/api/attendance/mark",
+                headers=self._auth_headers("A-02"),
+                json={"assistant_id": "A-02", "shift_id": "SH-103", "action": "checkin"},
+            ).status_code,
+            201,
+        )
         # RES-102 starts at 08:20; at 08:35 it is still inside the 15-minute window.
         self.client.post("/api/clock/advance", json={"minutes": 5})
-        state = self.client.get("/api/state").get_json()
+        state = self.client.get("/api/state", headers=self._auth_headers("202401002")).get_json()
         res_102 = next(r for r in state["reservations"] if r["reservation_id"] == "RES-102")
         self.assertEqual(res_102["status"], "ACTIVE")
 
         self.client.post("/api/clock/advance", json={"minutes": 1})  # 08:36
-        state = self.client.get("/api/state").get_json()
+        state = self.client.get("/api/state", headers=self._auth_headers("202401002")).get_json()
         res_102 = next(r for r in state["reservations"] if r["reservation_id"] == "RES-102")
         self.assertEqual(res_102["status"], "RELEASED_NO_SHOW")
         self.assertTrue(
@@ -406,9 +512,15 @@ class WebApiTests(unittest.TestCase):
         )
 
     def test_out_of_service_cancels_only_pending_reservations_and_notifies(self) -> None:
+        s1_headers = self._auth_headers("202401001")
+        a1_headers = self._auth_headers("A-01")
+        a2_headers = self._auth_headers("A-02")
+        a3_headers = self._auth_headers("A-03")
+
         # A future reservation on M-C1-02 (09:00-11:00).
         created = self.client.post(
             "/api/reservations",
+            headers=s1_headers,
             json={
                 "student_id": "202401001",
                 "lab_id": "LAB-C1",
@@ -421,7 +533,11 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(created.status_code, 201)
         res_id = created.get_json()["reservation"]["reservation_id"]
 
-        toggle = self.client.post("/api/machines/toggle-status", json={"machine_id": "M-C1-02", "actor_id": "A-01"})
+        toggle = self.client.post(
+            "/api/machines/toggle-status",
+            headers=a1_headers,
+            json={"machine_id": "M-C1-02", "actor_id": "A-01"},
+        )
         self.assertEqual(toggle.status_code, 200)
         body = toggle.get_json()
         self.assertEqual(body["cancelled_reservation_ids"], [res_id])
@@ -432,40 +548,68 @@ class WebApiTests(unittest.TestCase):
         self.assertIn(res_id, notice["body"])
 
         # A reservation in use (CHECKED_IN, RES-103 on M-C2-05) is not cancelled.
-        in_use = self.client.post("/api/machines/toggle-status", json={"machine_id": "M-C2-05", "actor_id": "A-02"})
+        in_use = self.client.post(
+            "/api/machines/toggle-status",
+            headers=a2_headers,
+            json={"machine_id": "M-C2-05", "actor_id": "A-02"},
+        )
         self.assertEqual(in_use.get_json()["cancelled_reservation_ids"], [])
         self.assertEqual(in_use.get_json()["notifications"], [])
 
-        # A reservation whose time already passed is not cancelled either: RES-104
-        # (09:00-11:00, never checked in) ends up released as a no-show instead.
+        # A-03 checks in to SH-104 so RES-104 (09:00-11:00, never checked in) ends up
+        # released as a no-show at 11:30 rather than cancelled by system.
+        self.assertEqual(
+            self.client.post(
+                "/api/attendance/mark",
+                headers=a3_headers,
+                json={"assistant_id": "A-03", "shift_id": "SH-104", "action": "checkin"},
+            ).status_code,
+            201,
+        )
         self.client.post("/api/clock/advance", json={"iso_datetime": "2026-11-01T11:30"})
-        past = self.client.post("/api/machines/toggle-status", json={"machine_id": "M-SJ1-01", "actor_id": "A-03"})
+        past = self.client.post(
+            "/api/machines/toggle-status",
+            headers=a3_headers,
+            json={"machine_id": "M-SJ1-01", "actor_id": "A-03"},
+        )
         self.assertEqual(past.get_json()["cancelled_reservation_ids"], [])
         state = self.client.get("/api/state").get_json()
         res_104 = next(r for r in state["reservations"] if r["reservation_id"] == "RES-104")
         self.assertEqual(res_104["status"], "RELEASED_NO_SHOW")
 
     def test_checkout_in_the_same_minute_returns_attendance_too_short(self) -> None:
+        a1_headers = self._auth_headers("A-01")
         checkin = self.client.post(
             "/api/attendance/mark",
+            headers=a1_headers,
             json={"assistant_id": "A-01", "shift_id": "SH-101", "action": "checkin"},
         )
         self.assertEqual(checkin.status_code, 201)
         too_short = self.client.post(
-            "/api/attendance/mark", json={"assistant_id": "A-01", "action": "checkout"}
+            "/api/attendance/mark",
+            headers=a1_headers,
+            json={"assistant_id": "A-01", "action": "checkout"},
         )
         self.assertEqual(too_short.status_code, 409)
         self.assertEqual(too_short.get_json()["code"], "ATTENDANCE_TOO_SHORT")
 
         self.client.post("/api/clock/advance", json={"minutes": 1})
-        ok = self.client.post("/api/attendance/mark", json={"assistant_id": "A-01", "action": "checkout"})
+        ok = self.client.post(
+            "/api/attendance/mark",
+            headers=a1_headers,
+            json={"assistant_id": "A-01", "action": "checkout"},
+        )
         self.assertEqual(ok.status_code, 200)
         self.assertTrue(ok.get_json()["attendance"]["is_closed"])
 
     def test_payroll_close_and_export(self) -> None:
+        c1_headers = self._auth_headers("C-C1")
+        sup_headers = self._auth_headers("C-SUP")
+
         # Non-support coordinator -> 403
         forbidden = self.client.post(
             "/api/payroll/close",
+            headers=c1_headers,
             json={"year": 2026, "month": 10, "coordinator_id": "C-C1"},
         )
         self.assertEqual(forbidden.status_code, 403)
@@ -474,6 +618,7 @@ class WebApiTests(unittest.TestCase):
         # Close 2026-10
         closed = self.client.post(
             "/api/payroll/close",
+            headers=sup_headers,
             json={"year": 2026, "month": 10, "coordinator_id": "C-SUP"},
         )
         self.assertEqual(closed.status_code, 200)
@@ -485,13 +630,18 @@ class WebApiTests(unittest.TestCase):
         # Re-close -> 409 MONTH_CLOSURE_ERROR
         reclose = self.client.post(
             "/api/payroll/close",
+            headers=sup_headers,
             json={"year": 2026, "month": 10, "coordinator_id": "C-SUP"},
         )
         self.assertEqual(reclose.status_code, 409)
         self.assertEqual(reclose.get_json()["code"], "MONTH_CLOSURE_ERROR")
 
-        # Export CSV
-        csv_resp = self.client.get("/api/payroll/export?year=2026&month=10")
+        # Export CSV (support role allowed, coordinator forbidden)
+        self.assertEqual(
+            self.client.get("/api/payroll/export?year=2026&month=10", headers=c1_headers).status_code,
+            403,
+        )
+        csv_resp = self.client.get("/api/payroll/export?year=2026&month=10", headers=sup_headers)
         self.assertEqual(csv_resp.status_code, 200)
         self.assertEqual(csv_resp.headers.get("Content-Type"), "text/csv; charset=utf-8")
         self.assertEqual(
@@ -501,13 +651,23 @@ class WebApiTests(unittest.TestCase):
         self.assertIn("A-01", csv_resp.get_data(as_text=True))
 
         # Missing artifact / invalid params
-        self.assertEqual(self.client.get("/api/payroll/export?year=2026&month=9").status_code, 404)
-        self.assertEqual(self.client.get("/api/payroll/export?year=abc&month=10").status_code, 400)
+        self.assertEqual(
+            self.client.get("/api/payroll/export?year=2026&month=9", headers=sup_headers).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get("/api/payroll/export?year=abc&month=10", headers=sup_headers).status_code,
+            400,
+        )
 
     def test_attendance_mark_clock_advance_and_reset(self) -> None:
+        a1_headers = self._auth_headers("A-01")
+        a2_headers = self._auth_headers("A-02")
+
         # Checkin
         checkin = self.client.post(
             "/api/attendance/mark",
+            headers=a1_headers,
             json={"assistant_id": "A-01", "shift_id": "SH-101", "action": "checkin"},
         )
         self.assertEqual(checkin.status_code, 201)
@@ -517,6 +677,7 @@ class WebApiTests(unittest.TestCase):
         # Duplicate checkin -> 409 ATTENDANCE_ALREADY_OPEN
         dup = self.client.post(
             "/api/attendance/mark",
+            headers=a1_headers,
             json={"assistant_id": "A-01", "shift_id": "SH-101", "action": "checkin"},
         )
         self.assertEqual(dup.status_code, 409)
@@ -525,6 +686,7 @@ class WebApiTests(unittest.TestCase):
         # Wrong assistant for shift -> 409 INVARIANT_VIOLATION
         wrong = self.client.post(
             "/api/attendance/mark",
+            headers=a2_headers,
             json={"assistant_id": "A-02", "shift_id": "SH-101", "action": "checkin"},
         )
         self.assertEqual(wrong.status_code, 409)
@@ -538,6 +700,7 @@ class WebApiTests(unittest.TestCase):
         # Checkout
         checkout = self.client.post(
             "/api/attendance/mark",
+            headers=a1_headers,
             json={"assistant_id": "A-01", "action": "checkout"},
         )
         self.assertEqual(checkout.status_code, 200)
@@ -635,11 +798,13 @@ class WebApiTests(unittest.TestCase):
             self.assertEqual(ok.get_json()["role"], expected_role)
             self.assertEqual(ok.get_json()["persona_id"], expected_id)
 
-        # Ensure every seeded user in /api/state has a non-empty email
-        state = self.client.get("/api/state").get_json()
+        # Ensure every seeded user in /api/state has a non-empty email for support role
+        state = self.client.get("/api/state", headers=self._auth_headers("C-SUP")).get_json()
         for group in ("students", "assistants", "coordinators"):
             for user in state[group]:
                 self.assertTrue(user.get("email"), f"Missing email in {group}: {user}")
+        # Login response includes signed token
+        self.assertTrue(res_student.get_json().get("token"))
 
         # Wrong password -> 401
         bad_pw = self.client.post(
@@ -667,6 +832,7 @@ class WebApiTests(unittest.TestCase):
                 self.assertEqual(adv.status_code, 200)
                 toggle = client1.post(
                     "/api/machines/toggle-status",
+                    headers=self._auth_headers("A-01", client1),
                     json={"machine_id": "M-C1-01", "actor_id": "A-01"},
                 )
                 self.assertEqual(toggle.status_code, 200)
@@ -728,8 +894,10 @@ class WebApiTests(unittest.TestCase):
             db_file = Path(tmp) / "export_test.db"
             app1 = create_app(db_path=db_file)
             with closing(app1.config["COMPULAB_RUNTIME"].store):
-                closed = app1.test_client().post(
+                c1 = app1.test_client()
+                closed = c1.post(
                     "/api/payroll/close",
+                    headers=self._auth_headers("C-SUP", c1),
                     json={"year": 2026, "month": 10, "coordinator_id": "C-SUP"},
                 )
                 self.assertEqual(closed.status_code, 200)
@@ -739,7 +907,10 @@ class WebApiTests(unittest.TestCase):
             with closing(app2.config["COMPULAB_RUNTIME"].store):
                 client2 = app2.test_client()
                 self.assertEqual(app2.config["COMPULAB_RUNTIME"].container.exported_artifacts, {})
-                csv_resp = client2.get("/api/payroll/export?year=2026&month=10")
+                csv_resp = client2.get(
+                    "/api/payroll/export?year=2026&month=10",
+                    headers=self._auth_headers("C-SUP", client2),
+                )
                 self.assertEqual(csv_resp.status_code, 200)
                 self.assertEqual(
                     csv_resp.headers.get("Content-Disposition"),
@@ -749,6 +920,7 @@ class WebApiTests(unittest.TestCase):
                 self.assertIn("TOTAL", csv_resp.get_data(as_text=True))
 
     def test_assistant_accepted_override_must_be_a_json_boolean(self) -> None:
+        c2_headers = self._auth_headers("C-C2")
         body = {
             "coordinator_id": "C-C2",
             "lab_id": "LAB-C2",
@@ -759,17 +931,29 @@ class WebApiTests(unittest.TestCase):
         }
         for bad in ("false", "true", 0, 1, None, [], {}):
             with self.subTest(value=bad):
-                resp = self.client.post("/api/shifts/assign", json={**body, "assistant_accepted_override": bad})
+                resp = self.client.post(
+                    "/api/shifts/assign",
+                    headers=c2_headers,
+                    json={**body, "assistant_accepted_override": bad},
+                )
                 self.assertEqual(resp.status_code, 400)
                 self.assertEqual(resp.get_json()["code"], "INVALID_REQUEST")
                 self.assertIn("assistant_accepted_override", resp.get_json()["error"])
 
         # Real false: the domain rule applies (outside availability -> 409).
-        rejected = self.client.post("/api/shifts/assign", json={**body, "assistant_accepted_override": False})
+        rejected = self.client.post(
+            "/api/shifts/assign",
+            headers=c2_headers,
+            json={**body, "assistant_accepted_override": False},
+        )
         self.assertEqual(rejected.status_code, 409)
         self.assertEqual(rejected.get_json()["code"], "AVAILABILITY_REJECTED")
 
-        ok = self.client.post("/api/shifts/assign", json={**body, "assistant_accepted_override": True})
+        ok = self.client.post(
+            "/api/shifts/assign",
+            headers=c2_headers,
+            json={**body, "assistant_accepted_override": True},
+        )
         self.assertEqual(ok.status_code, 201)
         shift = ok.get_json()["shift"]
         self.assertTrue(shift["accepted_outside_availability"])
@@ -779,9 +963,17 @@ class WebApiTests(unittest.TestCase):
         self.assertTrue(stored["accepted_outside_availability"])
 
     def test_shift_ending_without_checkin_becomes_uncovered_and_notifies(self) -> None:
+        c1_headers = self._auth_headers("C-C1")
+        c2_headers = self._auth_headers("C-C2")
+        sup_headers = self._auth_headers("C-SUP")
+        s1_headers = self._auth_headers("202401001")
+        a1_headers = self._auth_headers("A-01")
+        a2_headers = self._auth_headers("A-02")
+
         # A-01 also covers LAB-C1 12:00-14:00, so a reservation can cross SH-101's end.
         extra = self.client.post(
             "/api/shifts/assign",
+            headers=c1_headers,
             json={
                 "coordinator_id": "C-C1",
                 "lab_id": "LAB-C1",
@@ -794,6 +986,7 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(extra.status_code, 201)
         crossing = self.client.post(
             "/api/reservations",
+            headers=s1_headers,
             json={
                 "student_id": "202401001",
                 "lab_id": "LAB-C1",
@@ -808,51 +1001,289 @@ class WebApiTests(unittest.TestCase):
         # SH-103 (LAB-C2, 08:00-12:00) is covered: Mariana Castro checks in.
         checkin = self.client.post(
             "/api/attendance/mark",
+            headers=a2_headers,
             json={"assistant_id": "A-02", "shift_id": "SH-103", "action": "checkin"},
         )
         self.assertEqual(checkin.status_code, 201)
 
         self.client.post("/api/clock/advance", json={"iso_datetime": "2026-11-01T11:59"})
-        state = self.client.get("/api/state").get_json()
-        status = {s["shift_id"]: s["status"] for s in state["shifts"]}
+        state_c1 = self.client.get("/api/state", headers=c1_headers).get_json()
+        status = {s["shift_id"]: s["status"] for s in state_c1["shifts"]}
         self.assertEqual(status["SH-101"], "SCHEDULED")
-        self.assertFalse(any(n["subject"].startswith("Turno no cubierto") for n in state["notifications"]))
+        self.assertFalse(any(n["subject"].startswith("Turno no cubierto") for n in state_c1["notifications"]))
 
         self.client.post("/api/clock/advance", json={"minutes": 1})  # 12:00, SH-101/103/104 end
-        state = self.client.get("/api/state").get_json()
-        status = {s["shift_id"]: s["status"] for s in state["shifts"]}
+        state_c1 = self.client.get("/api/state", headers=c1_headers).get_json()
+        state_sup = self.client.get("/api/state", headers=sup_headers).get_json()
+        state_c2 = self.client.get("/api/state", headers=c2_headers).get_json()
+        state_s1 = self.client.get("/api/state", headers=s1_headers).get_json()
+        status = {s["shift_id"]: s["status"] for s in state_c1["shifts"]}
         self.assertEqual(status["SH-101"], "UNCOVERED")  # LAB-C1, nobody checked in
         self.assertEqual(status["SH-104"], "UNCOVERED")  # LAB-SJ1, nobody checked in
         self.assertEqual(status["SH-103"], "SCHEDULED")  # had a check-in
         self.assertEqual(status["SH-102"], "SCHEDULED")  # 18:00, not over yet
-        uncovered_notices = [n for n in state["notifications"] if n["subject"].startswith("Turno no cubierto")]
-        self.assertEqual(
-            sorted((n["recipient_id"], n["subject"]) for n in uncovered_notices if "SH-101" in n["body"]),
-            [
-                ("C-C1", "Turno no cubierto: Laboratorio 1 (B3-101)"),
-                ("C-SUP", "Turno no cubierto: Laboratorio 1 (B3-101)"),
-            ],
+        self.assertTrue(
+            any(
+                n["subject"] == "Turno no cubierto: Lab Rojo" and "SH-101" in n["body"]
+                for n in state_c1["notifications"]
+            )
         )
-        self.assertFalse(any(n["recipient_id"] == "C-C2" for n in uncovered_notices))
+        self.assertTrue(
+            any(
+                n["subject"] == "Turno no cubierto: Lab Rojo" and "SH-101" in n["body"]
+                for n in state_sup["notifications"]
+            )
+        )
+        self.assertFalse(
+            any(n["subject"].startswith("Turno no cubierto") for n in state_c2["notifications"])
+        )
 
         # The crossing reservation lost its 11:50-12:00 coverage: cancelled, student told.
-        reservation = next(r for r in state["reservations"] if r["reservation_id"] == res_id)
+        reservation = next(r for r in state_s1["reservations"] if r["reservation_id"] == res_id)
         self.assertEqual(reservation["status"], "CANCELLED_BY_SYSTEM")
-        student_notice = [n for n in state["notifications"] if n["recipient_id"] == "202401001"][-1]
+        student_notice = [n for n in state_s1["notifications"] if n["recipient_id"] == "202401001"][-1]
         self.assertEqual(student_notice["subject"], "Reserva cancelada: turno sin asistente")
         self.assertIn(res_id, student_notice["body"])
 
         # Reading the state again changes nothing more.
-        again = self.client.get("/api/state").get_json()
-        self.assertEqual(len(again["notifications"]), len(state["notifications"]))
+        again = self.client.get("/api/state", headers=c1_headers).get_json()
+        self.assertEqual(len(again["notifications"]), len(state_c1["notifications"]))
 
         # An UNCOVERED shift no longer accepts a check-in.
         late = self.client.post(
             "/api/attendance/mark",
+            headers=a1_headers,
             json={"assistant_id": "A-01", "shift_id": "SH-101", "action": "checkin"},
         )
         self.assertEqual(late.status_code, 409)
         self.assertEqual(late.get_json()["code"], "INVARIANT_VIOLATION")
+
+    def test_unauthenticated_protected_endpoints_return_401(self) -> None:
+        cases = (
+            ("post", "/api/shifts/assign", {"lab_id": "LAB-C1"}),
+            ("post", "/api/payroll/close", {"year": 2026, "month": 10}),
+            ("get", "/api/payroll/export?year=2026&month=10", None),
+            ("post", "/api/reservations", {"lab_id": "LAB-C1"}),
+            ("post", "/api/reservations/cancel", {"reservation_id": "RES-104"}),
+            ("post", "/api/reservations/checkin", {"reservation_id": "RES-102"}),
+            ("post", "/api/reservations/complete", {"reservation_id": "RES-103"}),
+            ("post", "/api/attendance/mark", {"shift_id": "SH-101", "action": "checkin"}),
+            ("post", "/api/attendance/admin-close", {"record_id": "AR-1"}),
+            ("post", "/api/machines/toggle-status", {"machine_id": "M-C1-01"}),
+        )
+        for method, path, body in cases:
+            with self.subTest(method=method, path=path):
+                resp = (
+                    getattr(self.client, method)(path, json=body)
+                    if body is not None
+                    else getattr(self.client, method)(path)
+                )
+                self.assertEqual(resp.status_code, 401)
+                self.assertEqual(resp.get_json()["code"], "UNAUTHORIZED")
+
+    def test_impersonation_returns_403_authorization_error(self) -> None:
+        c2_headers = self._auth_headers("C-C2")
+        imp_shift = self.client.post(
+            "/api/shifts/assign",
+            headers=c2_headers,
+            json={
+                "coordinator_id": "C-C1",
+                "lab_id": "LAB-C1",
+                "assistant_id": "A-01",
+                "day_date": "2026-11-02",
+                "start_time": "13:00",
+                "end_time": "15:00",
+            },
+        )
+        self.assertEqual(imp_shift.status_code, 403)
+        self.assertEqual(imp_shift.get_json()["code"], "AUTHORIZATION_ERROR")
+
+        s2_headers = self._auth_headers("202401002")
+        imp_res = self.client.post(
+            "/api/reservations",
+            headers=s2_headers,
+            json={
+                "student_id": "202401001",
+                "lab_id": "LAB-C1",
+                "machine_id": "M-C1-02",
+                "day_date": "2026-11-01",
+                "start_time": "09:00",
+                "end_time": "10:00",
+            },
+        )
+        self.assertEqual(imp_res.status_code, 403)
+        self.assertEqual(imp_res.get_json()["code"], "AUTHORIZATION_ERROR")
+
+        a2_headers = self._auth_headers("A-02")
+        imp_att = self.client.post(
+            "/api/attendance/mark",
+            headers=a2_headers,
+            json={"assistant_id": "A-01", "shift_id": "SH-101", "action": "checkin"},
+        )
+        self.assertEqual(imp_att.status_code, 403)
+        self.assertEqual(imp_att.get_json()["code"], "AUTHORIZATION_ERROR")
+
+    def test_c1_seed_false_and_real_clock_demo_staff_false(self) -> None:
+        from datetime import date, timedelta
+        from compulab.domain.entities import Laboratory
+        from compulab.web.config import Settings
+
+        # (a) seed=False with real clock: NO fake assistants or shifts even if a lab exists
+        app_unseeded = create_app(
+            settings=Settings(sqlite_path=":memory:", use_real_clock=True, seed=False)
+        )
+        self.addCleanup(app_unseeded.config["COMPULAB_RUNTIME"].store.close)
+        c_unseeded = app_unseeded.config["COMPULAB_RUNTIME"].container
+        c_unseeded.lab_repo.save(Laboratory("LAB-C1", "Lab 1", "Cartago", 10))
+        self.assertEqual(c_unseeded.assistant_repo.list_all(), [])
+
+        # (b) seed=True, real clock, default demo_staff=False: weekdays are free for CU-04
+        app_real = create_app(
+            settings=Settings(sqlite_path=":memory:", use_real_clock=True, seed=True)
+        )
+        self.addCleanup(app_real.config["COMPULAB_RUNTIME"].store.close)
+        client_real = app_real.test_client()
+        # Pick the next upcoming Monday (weekday 0, when A-01 is available in LAB-C1 08:00-18:00)
+        today = date.today()
+        days_ahead = (0 - today.weekday()) % 7 or 7
+        next_monday = today + timedelta(days=days_ahead)
+        assigned = client_real.post(
+            "/api/shifts/assign",
+            headers=self._auth_headers("C-C1", client_real),
+            json={
+                "coordinator_id": "C-C1",
+                "lab_id": "LAB-C1",
+                "assistant_id": "A-01",
+                "day_date": next_monday.isoformat(),
+                "start_time": "08:00",
+                "end_time": "10:00",
+            },
+        )
+        self.assertEqual(assigned.status_code, 201)
+
+    def test_c2_early_and_inactive_assistant_attendance_checkin_rejected(self) -> None:
+        # Early attendance check-in: SH-102 starts at 18:00, clock is 08:30 -> 409
+        early = self.client.post(
+            "/api/attendance/mark",
+            headers=self._auth_headers("A-02"),
+            json={"assistant_id": "A-02", "shift_id": "SH-102", "action": "checkin"},
+        )
+        self.assertEqual(early.status_code, 409)
+
+        # Inactive assistant check-in -> 409 INACTIVE_ASSISTANT
+        inactive = self.client.post(
+            "/api/attendance/mark",
+            headers=self._auth_headers("A-INACTIVE"),
+            json={"assistant_id": "A-INACTIVE", "shift_id": "SH-101", "action": "checkin"},
+        )
+        self.assertEqual(inactive.status_code, 409)
+        self.assertEqual(inactive.get_json()["code"], "INACTIVE_ASSISTANT")
+
+    def test_c3_reservation_checkin_guards_and_authorization(self) -> None:
+        # Early reservation check-in: RES-104 starts at 09:00, clock is 08:30 (>15 min early) -> 409
+        early = self.client.post(
+            "/api/reservations/checkin",
+            headers=self._auth_headers("A-03"),
+            json={"reservation_id": "RES-104"},
+        )
+        self.assertEqual(early.status_code, 409)
+
+        # Student cannot check in their own reservation -> 403 AUTHORIZATION_ERROR
+        self_checkin = self.client.post(
+            "/api/reservations/checkin",
+            headers=self._auth_headers("202401002"),
+            json={"reservation_id": "RES-102"},
+        )
+        self.assertEqual(self_checkin.status_code, 403)
+        self.assertEqual(self_checkin.get_json()["code"], "AUTHORIZATION_ERROR")
+
+        # On-duty assistant CAN check in RES-102 -> 200
+        ok = self.client.post(
+            "/api/reservations/checkin",
+            headers=self._auth_headers("A-02"),
+            json={"reservation_id": "RES-102"},
+        )
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(ok.get_json()["reservation"]["status"], "CHECKED_IN")
+
+    def test_a7_notifications_scoped_and_persist_across_restarts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_file = Path(tmp) / "notif_persist.db"
+            app1 = create_app(db_path=db_file)
+            with closing(app1.config["COMPULAB_RUNTIME"].store):
+                c1 = app1.test_client()
+                res = c1.post(
+                    "/api/reservations",
+                    headers=self._auth_headers("202401001", c1),
+                    json={
+                        "lab_id": "LAB-C1",
+                        "machine_id": "M-C1-02",
+                        "day_date": "2026-11-01",
+                        "start_time": "09:00",
+                        "end_time": "10:00",
+                    },
+                )
+                self.assertEqual(res.status_code, 201)
+
+                s1_state = c1.get("/api/state", headers=self._auth_headers("202401001", c1)).get_json()
+                s2_state = c1.get("/api/state", headers=self._auth_headers("202401002", c1)).get_json()
+                self.assertTrue(
+                    all(n["recipient_id"] == "202401001" for n in s1_state["notifications"])
+                )
+                self.assertGreaterEqual(len(s1_state["notifications"]), 1)
+                self.assertFalse(
+                    any(n["recipient_id"] == "202401001" for n in s2_state["notifications"])
+                )
+
+            # Restart app against the same SQLite DB: notifications survive!
+            app2 = create_app(db_path=db_file)
+            with closing(app2.config["COMPULAB_RUNTIME"].store):
+                c2 = app2.test_client()
+                s1_after = c2.get("/api/state", headers=self._auth_headers("202401001", c2)).get_json()
+                self.assertTrue(
+                    any(n["subject"] == "Reserva confirmada" for n in s1_after["notifications"])
+                )
+
+    def test_a8_overdue_reservation_with_uncovered_shift_cancelled_not_noshow(self) -> None:
+        # SH-103 (LAB-C2, 08:00-12:00) has NO check-in; advance past RES-102 (08:20) grace to 08:36
+        self.client.post("/api/clock/advance", json={"minutes": 6})
+        s2_state = self.client.get(
+            "/api/state", headers=self._auth_headers("202401002")
+        ).get_json()
+        res_102 = next(r for r in s2_state["reservations"] if r["reservation_id"] == "RES-102")
+        self.assertEqual(res_102["status"], "CANCELLED_BY_SYSTEM")
+        self.assertTrue(
+            any(
+                n["subject"] == "Reserva cancelada: turno sin asistente"
+                and "RES-102" in n["body"]
+                for n in s2_state["notifications"]
+            )
+        )
+
+    def test_m9_admin_close_open_attendance_record(self) -> None:
+        a1_headers = self._auth_headers("A-01")
+        c1_headers = self._auth_headers("C-C1")
+        checkin = self.client.post(
+            "/api/attendance/mark",
+            headers=a1_headers,
+            json={"shift_id": "SH-101", "action": "checkin"},
+        )
+        self.assertEqual(checkin.status_code, 201)
+        record_id = checkin.get_json()["attendance"]["record_id"]
+
+        closed = self.client.post(
+            "/api/attendance/admin-close",
+            headers=c1_headers,
+            json={
+                "record_id": record_id,
+                "check_out_time": "2026-11-01T11:30",
+                "reason": "Asistente olvidó marcar salida",
+            },
+        )
+        self.assertEqual(closed.status_code, 200)
+        att = closed.get_json()["attendance"]
+        self.assertTrue(att["is_closed"])
+        self.assertEqual(att["worked_hours"], 3.0)
 
 
 @unittest.skipUnless(HAS_FLASK, "Flask not installed")
