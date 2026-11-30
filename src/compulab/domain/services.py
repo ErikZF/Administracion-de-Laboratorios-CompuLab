@@ -301,6 +301,7 @@ class PayrollConsolidationDomainService:
                     base_rate=base_rate,
                     surcharge_rate=surcharge_rate,
                     total_pay=line_total_pay,
+                    student_id=assistant.student_id,
                 )
             )
             total_payout = total_payout.add(line_total_pay)

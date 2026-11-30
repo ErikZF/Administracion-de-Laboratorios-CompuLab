@@ -10,6 +10,8 @@ from compulab.domain.entities import (
     Coordinator,
     Laboratory,
     Machine,
+    MonthlyClosure,
+    MonthlyPayrollLine,
     Reservation,
     Shift,
 )
@@ -23,6 +25,7 @@ from compulab.domain.exceptions import (
     MonthClosureError,
     OverlapError,
     ReservationLimitError,
+    StateConflictError,
     WeeklyCapExceededError,
 )
 from compulab.domain.services import (
@@ -37,6 +40,7 @@ from compulab.domain.value_objects import (
     CoordinatorRole,
     Money,
     ReservationStatus,
+    ShiftStatus,
     TariffPolicy,
     TimeSlot,
 )
@@ -282,9 +286,9 @@ class DomainServicesTests(unittest.TestCase):
         r3 = AttendanceRecord("AR-3", "S3", "A1", "LAB-1", datetime(2026, 10, 9, 8, 0), datetime(2026, 10, 9, 13, 0))
 
         shifts = {
-            "S1": Shift("S1", "LAB-1", "A1", TimeSlot(date(2026, 10, 5), time(8, 0), time(14, 0))),
-            "S2": Shift("S2", "LAB-1", "A1", TimeSlot(date(2026, 10, 7), time(18, 0), time(22, 0))),
-            "S3": Shift("S3", "LAB-1", "A1", TimeSlot(date(2026, 10, 9), time(8, 0), time(13, 0))),
+            "S1": Shift("S1", "LAB-1", "A1", TimeSlot(date(2026, 10, 5), time(8, 0), time(14, 0)), ShiftStatus.COMPLETED),
+            "S2": Shift("S2", "LAB-1", "A1", TimeSlot(date(2026, 10, 7), time(18, 0), time(22, 0)), ShiftStatus.COMPLETED),
+            "S3": Shift("S3", "LAB-1", "A1", TimeSlot(date(2026, 10, 9), time(8, 0), time(13, 0)), ShiftStatus.COMPLETED),
         }
 
         lines, total_payout, total_excess = svc.consolidate_month(
@@ -337,3 +341,93 @@ class DomainServicesTests(unittest.TestCase):
         other = Shift("SH-2", "LAB-1", "A1", TimeSlot(date(2026, 10, 6), time(8, 0), time(12, 0)))
         with self.assertRaises(InvariantViolationError):
             early.qualifies_for_surcharge(other)
+
+    def test_tariff_policy_hash_and_single_rounding(self) -> None:
+        p1 = TariffPolicy("TP-1", date(2026, 1, 1), Money("100.03", "CRC"), Money("200", "CRC"), Decimal("15"))
+        p2 = TariffPolicy("TP-1", date(2026, 1, 1), Money("100.03", "CRC"), Money("200", "CRC"), Decimal("15"))
+        self.assertEqual(p1, p2)
+        self.assertEqual(hash(p1), hash(p2))
+        self.assertEqual(len({p1, p2}), 1)
+        # 100.03 * 1.15 * 3 = 345.1035 -> 345.10 (double rounding would give 115.03 * 3 = 345.09)
+        self.assertEqual(
+            p1.calculate_pay(Decimal("3"), AssistantCategory.CATEGORY_A, is_surcharge=True),
+            Money("345.10", "CRC"),
+        )
+
+    def test_machine_state_conflict_and_reservation_early_checkin_and_shift_hours(self) -> None:
+        machine = Machine("M-1", "LAB-1", "PC-01")
+        with self.assertRaises(StateConflictError):
+            machine.mark_repaired()
+        machine.mark_out_of_service()
+        with self.assertRaises(StateConflictError):
+            machine.mark_out_of_service()
+        machine.mark_repaired()
+
+        # Reservation check-in window: earliest is start - 15 minutes
+        res = Reservation(
+            "R-EARLY",
+            "LAB-1",
+            "M-1",
+            "STU-1",
+            TimeSlot(date(2026, 11, 18), time(10, 0), time(12, 0)),
+            ReservationStatus.ACTIVE,
+            created_at=datetime(2026, 11, 18, 8, 0),
+        )
+        with self.assertRaises(StateConflictError):
+            res.check_in(datetime(2026, 11, 18, 9, 44))
+        res.check_in(datetime(2026, 11, 18, 9, 45))
+        self.assertEqual(res.status, ReservationStatus.CHECKED_IN)
+
+        # Shift operating hours 07:00-21:00 for SCHEDULED shifts, weekends allowed
+        with self.assertRaises(InvariantViolationError):
+            Shift("SH-EARLY", "LAB-1", "A1", TimeSlot(date(2026, 11, 18), time(6, 30), time(8, 0)))
+        with self.assertRaises(InvariantViolationError):
+            Shift("SH-LATE", "LAB-1", "A1", TimeSlot(date(2026, 11, 18), time(19, 0), time(21, 30)))
+        sat_shift = Shift("SH-SAT", "LAB-1", "A1", TimeSlot(date(2026, 11, 21), time(7, 0), time(21, 0)))
+        sun_shift = Shift("SH-SUN", "LAB-1", "A1", TimeSlot(date(2026, 11, 22), time(9, 0), time(13, 0)))
+        self.assertTrue(sat_shift.qualifies_for_surcharge())
+        self.assertTrue(sun_shift.qualifies_for_surcharge())
+
+    def test_monthly_payroll_line_and_closure_invariants(self) -> None:
+        policy = TariffPolicy("TP-1", date(2026, 1, 1), Money("2000", "CRC"), Money("2500", "CRC"), Decimal("25"))
+        # Mismatched currency in MonthlyPayrollLine
+        with self.assertRaises(InvariantViolationError):
+            MonthlyPayrollLine(
+                "A1", "Ana", AssistantCategory.CATEGORY_A,
+                Decimal("4"), Decimal("0"), Decimal("0"),
+                Money("2000", "CRC"), Money("2500", "USD"), Money("8000", "CRC"),
+            )
+        # Mismatched total_pay in MonthlyPayrollLine
+        with self.assertRaises(InvariantViolationError):
+            MonthlyPayrollLine(
+                "A1", "Ana", AssistantCategory.CATEGORY_A,
+                Decimal("4"), Decimal("0"), Decimal("0"),
+                Money("2000", "CRC"), Money("2500", "CRC"), Money("9000", "CRC"),
+            )
+
+        line = MonthlyPayrollLine(
+            "A1", "Ana", AssistantCategory.CATEGORY_A,
+            Decimal("4"), Decimal("0"), Decimal("1"),
+            Money("2000", "CRC"), Money("2500", "CRC"), Money("8000", "CRC"),
+            student_id="20230001",
+        )
+        self.assertEqual(line.student_id, "20230001")
+
+        # Duplicate assistant_id in MonthlyClosure
+        with self.assertRaises(InvariantViolationError):
+            MonthlyClosure(
+                2026, 10, datetime(2026, 11, 1, 8, 0), "C-SUP", policy,
+                (line, line), Money("16000", "CRC"), Decimal("2"), "ref",
+            )
+        # Mismatched total_payout in MonthlyClosure
+        with self.assertRaises(InvariantViolationError):
+            MonthlyClosure(
+                2026, 10, datetime(2026, 11, 1, 8, 0), "C-SUP", policy,
+                (line,), Money("7000", "CRC"), Decimal("1"), "ref",
+            )
+        # Mismatched total_excess_hours in MonthlyClosure
+        with self.assertRaises(InvariantViolationError):
+            MonthlyClosure(
+                2026, 10, datetime(2026, 11, 1, 8, 0), "C-SUP", policy,
+                (line,), Money("8000", "CRC"), Decimal("0"), "ref",
+            )

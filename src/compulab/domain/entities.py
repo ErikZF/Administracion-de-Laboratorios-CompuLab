@@ -8,6 +8,7 @@ from .exceptions import (
     InactiveAssistantError,
     InvariantViolationError,
     MachineUnavailableError,
+    StateConflictError,
 )
 from .value_objects import (
     AssistantCategory,
@@ -226,6 +227,9 @@ class Assistant:
 class Shift:
     """Assigned laboratory shift for an assistant."""
 
+    OPENING_TIME = time(7, 0)
+    CLOSING_TIME = time(21, 0)
+
     def __init__(
         self,
         shift_id: str,
@@ -242,6 +246,14 @@ class Shift:
             raise InvariantViolationError("slot must be a TimeSlot.")
         if not isinstance(status, ShiftStatus):
             raise InvariantViolationError("status must be a ShiftStatus.")
+        if status == ShiftStatus.SCHEDULED and (
+            slot.start_time < self.OPENING_TIME or slot.end_time > self.CLOSING_TIME
+        ):
+            raise InvariantViolationError(
+                f"Shift slot {slot.start_time.strftime('%H:%M')}-{slot.end_time.strftime('%H:%M')} "
+                f"must be within operating hours ({self.OPENING_TIME.strftime('%H:%M')}-"
+                f"{self.CLOSING_TIME.strftime('%H:%M')})."
+            )
         if not isinstance(accepted_outside_availability, bool):
             raise InvariantViolationError("accepted_outside_availability must be a bool.")
 
@@ -350,10 +362,18 @@ class Machine:
 
     def mark_out_of_service(self) -> None:
         """Take machine out of service."""
+        if self._status == MachineStatus.OUT_OF_SERVICE:
+            raise StateConflictError(
+                f"Machine {self._machine_id} is already OUT_OF_SERVICE."
+            )
         self._status = MachineStatus.OUT_OF_SERVICE
 
     def mark_repaired(self) -> None:
         """Return machine to service."""
+        if self._status == MachineStatus.IN_SERVICE:
+            raise StateConflictError(
+                f"Machine {self._machine_id} is already IN_SERVICE."
+            )
         self._status = MachineStatus.IN_SERVICE
 
 
@@ -362,6 +382,7 @@ class Reservation:
 
     MAX_DURATION_HOURS = Decimal("2")
     NO_SHOW_GRACE_MINUTES = 15
+    EARLY_CHECKIN_MINUTES = 15
 
     def __init__(
         self,
@@ -437,12 +458,18 @@ class Reservation:
         )
 
     def check_in(self, now: datetime) -> None:
-        """Check student in for an active reservation within the grace window."""
+        """Check student in for an active reservation within the check-in window."""
         if not isinstance(now, datetime):
             raise InvariantViolationError("now must be a datetime.")
         if self._status != ReservationStatus.ACTIVE:
             raise InvariantViolationError(
                 f"Cannot check in reservation {self._reservation_id} with status {self._status.value}."
+            )
+        earliest = self._slot.start_datetime() - timedelta(minutes=self.EARLY_CHECKIN_MINUTES)
+        if now < earliest:
+            raise StateConflictError(
+                f"Cannot check in reservation {self._reservation_id} before "
+                f"{earliest.strftime('%Y-%m-%d %H:%M')}."
             )
         if self.is_no_show(now):
             raise InvariantViolationError(
@@ -611,11 +638,14 @@ class MonthlyPayrollLine:
         base_rate: Money,
         surcharge_rate: Money,
         total_pay: Money,
+        student_id: str = "",
     ) -> None:
         cleaned_id = _require_non_empty(assistant_id, "assistant_id")
         cleaned_name = _require_non_empty(assistant_name, "assistant_name")
         if not isinstance(category, AssistantCategory):
             raise InvariantViolationError("category must be an AssistantCategory.")
+        if not isinstance(student_id, str):
+            raise InvariantViolationError("student_id must be a string.")
 
         dec_regular = _to_decimal(regular_hours, "regular_hours")
         dec_surcharge = _to_decimal(surcharge_hours, "surcharge_hours")
@@ -628,6 +658,17 @@ class MonthlyPayrollLine:
             or not isinstance(total_pay, Money)
         ):
             raise InvariantViolationError("Payroll rates and total_pay must be Money instances.")
+        if not (base_rate.currency == surcharge_rate.currency == total_pay.currency):
+            raise InvariantViolationError(
+                "Payroll base_rate, surcharge_rate, and total_pay must share the same currency."
+            )
+        expected_amount = dec_regular * base_rate.amount + dec_surcharge * surcharge_rate.amount
+        tolerance = Decimal("0.01") + Decimal("0.005") * dec_surcharge
+        if abs(total_pay.amount - expected_amount) > tolerance:
+            raise InvariantViolationError(
+                f"Payroll line total_pay {total_pay.amount} does not match expected "
+                f"calculation (~{expected_amount:.2f})."
+            )
 
         self._assistant_id = cleaned_id
         self._assistant_name = cleaned_name
@@ -638,10 +679,15 @@ class MonthlyPayrollLine:
         self._base_rate = base_rate
         self._surcharge_rate = surcharge_rate
         self._total_pay = total_pay
+        self._student_id = student_id.strip()
 
     @property
     def assistant_id(self) -> str:
         return self._assistant_id
+
+    @property
+    def student_id(self) -> str:
+        return self._student_id or self._assistant_id
 
     @property
     def assistant_name(self) -> str:
@@ -710,6 +756,34 @@ class MonthlyClosure:
         if dec_excess < Decimal("0"):
             raise InvariantViolationError("total_excess_hours cannot be negative.")
         cleaned_export_ref = _require_non_empty(export_reference, "export_reference")
+
+        seen_assistants: set[str] = set()
+        expected_payout_amount = Decimal("0.00")
+        expected_excess_hours = Decimal("0")
+        for line in lines:
+            if line.assistant_id in seen_assistants:
+                raise InvariantViolationError(
+                    f"Duplicate assistant_id '{line.assistant_id}' in MonthlyClosure lines."
+                )
+            seen_assistants.add(line.assistant_id)
+            if line.total_pay.currency != total_payout.currency:
+                raise InvariantViolationError(
+                    f"Payroll line currency '{line.total_pay.currency}' does not match "
+                    f"closure total_payout currency '{total_payout.currency}'."
+                )
+            expected_payout_amount += line.total_pay.amount
+            expected_excess_hours += line.unpaid_excess_hours
+
+        if total_payout.amount != expected_payout_amount:
+            raise InvariantViolationError(
+                f"MonthlyClosure total_payout ({total_payout.amount}) does not match "
+                f"sum of line payouts ({expected_payout_amount})."
+            )
+        if dec_excess != expected_excess_hours:
+            raise InvariantViolationError(
+                f"MonthlyClosure total_excess_hours ({dec_excess}) does not match "
+                f"sum of line unpaid excess hours ({expected_excess_hours})."
+            )
 
         self._year = year
         self._month = month

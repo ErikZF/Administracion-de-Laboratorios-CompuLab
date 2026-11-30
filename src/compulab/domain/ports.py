@@ -1,8 +1,10 @@
 """Domain ports (typing.Protocol interfaces) for external dependencies."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Protocol
+from typing import ContextManager, Protocol
 
 from .entities import (
     Assistant,
@@ -170,3 +172,17 @@ class MonthlyClosureRepository(Protocol):
     def get_by_month(self, year: int, month: int) -> MonthlyClosure | None: ...
 
     def save(self, closure: MonthlyClosure) -> None: ...
+
+
+class UnitOfWork(Protocol):
+    """Port for grouping multiple repository mutations in an atomic transaction."""
+
+    def transaction(self) -> ContextManager[None]: ...
+
+
+class NoOpUnitOfWork:
+    """Default UnitOfWork used when a repository backend manages its own autocommit."""
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        yield

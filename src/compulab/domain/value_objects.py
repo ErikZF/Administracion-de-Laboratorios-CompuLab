@@ -344,8 +344,11 @@ class TariffPolicy:
         dec_hours = _to_decimal(hours, "hours")
         if dec_hours < Decimal("0"):
             raise InvariantViolationError("hours cannot be negative.")
-        rate = self.surcharge_rate_for(category) if is_surcharge else self.rate_for(category)
-        return rate.multiply(dec_hours)
+        base_rate = self.rate_for(category)
+        if is_surcharge:
+            multiplier = Decimal("1") + (self._surcharge_percent / Decimal("100"))
+            return Money(base_rate.amount * multiplier * dec_hours, base_rate.currency)
+        return Money(base_rate.amount * dec_hours, base_rate.currency)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, TariffPolicy):
@@ -356,6 +359,17 @@ class TariffPolicy:
             and self._rate_cat_a == other._rate_cat_a
             and self._rate_cat_b == other._rate_cat_b
             and self._surcharge_percent == other._surcharge_percent
+        )
+
+    def __hash__(self) -> int:
+        return hash(
+            (
+                self._policy_id,
+                self._effective_from,
+                self._rate_cat_a,
+                self._rate_cat_b,
+                self._surcharge_percent,
+            )
         )
 
     def __repr__(self) -> str:
