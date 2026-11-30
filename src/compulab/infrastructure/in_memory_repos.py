@@ -12,6 +12,7 @@ from compulab.domain.entities import (
     Reservation,
     Shift,
 )
+from compulab.domain.exceptions import StateConflictError
 from compulab.domain.value_objects import (
     AssistantStatus,
     CoordinatorRole,
@@ -110,6 +111,11 @@ class InMemoryShiftRepository:
     def save(self, shift: Shift) -> None:
         self._items[shift.shift_id] = shift
 
+    def insert(self, shift: Shift) -> None:
+        if shift.shift_id in self._items:
+            raise StateConflictError(f"Shift {shift.shift_id} already exists.")
+        self._items[shift.shift_id] = shift
+
 
 class InMemoryMachineRepository:
     """In-memory store for Machine entities."""
@@ -159,6 +165,11 @@ class InMemoryReservationRepository:
     def save(self, reservation: Reservation) -> None:
         self._items[reservation.reservation_id] = reservation
 
+    def insert(self, reservation: Reservation) -> None:
+        if reservation.reservation_id in self._items:
+            raise StateConflictError(f"Reservation {reservation.reservation_id} already exists.")
+        self._items[reservation.reservation_id] = reservation
+
 
 class InMemoryAttendanceRepository:
     """In-memory store for AttendanceRecord entities."""
@@ -180,6 +191,11 @@ class InMemoryAttendanceRepository:
         return [r for r in self._items.values() if r.assistant_id == assistant_id]
 
     def save(self, record: AttendanceRecord) -> None:
+        self._items[record.record_id] = record
+
+    def insert(self, record: AttendanceRecord) -> None:
+        if record.record_id in self._items:
+            raise StateConflictError(f"AttendanceRecord {record.record_id} already exists.")
         self._items[record.record_id] = record
 
 

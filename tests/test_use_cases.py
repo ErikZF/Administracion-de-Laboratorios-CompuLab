@@ -1,21 +1,27 @@
 """Integration tests for application use cases using infrastructure doubles."""
 
+from contextlib import contextmanager
 from datetime import date, datetime, time
 from decimal import Decimal
 import unittest
 
 from compulab.application.dtos import (
+    AdminCloseAttendanceCommand,
     AssignShiftCommand,
+    CancelReservationCommand,
     ChangeMachineStatusCommand,
     CheckInCommand,
+    CheckInReservationCommand,
     CheckOutCommand,
     CloseMonthCommand,
+    CompleteReservationCommand,
     ReserveMachineCommand,
 )
 from compulab.application.use_cases import (
     AssignShiftUseCase,
     ChangeMachineStatusUseCase,
     CloseMonthUseCase,
+    ManageReservationUseCase,
     RecordAttendanceUseCase,
     ReleaseNoShowReservationsUseCase,
     ReserveMachineUseCase,
@@ -26,6 +32,7 @@ from compulab.domain.entities import (
     Coordinator,
     Laboratory,
     Machine,
+    MonthlyClosure,
     Reservation,
     Shift,
 )
@@ -33,6 +40,8 @@ from compulab.domain.exceptions import (
     AttendanceAlreadyOpenError,
     AttendanceTooShortError,
     AuthorizationError,
+    InactiveAssistantError,
+    InvariantViolationError,
     MonthClosureError,
     NotFoundError,
     StateConflictError,
@@ -364,6 +373,16 @@ class ChangeMachineStatusUseCaseTests(unittest.TestCase):
         with self.assertRaises(StateConflictError):
             self.use_case.mark_out_of_service(self._cmd("A-DUTY"))
 
+    def test_inactive_assistant_cannot_change_machine_status(self) -> None:
+        assistant = self.assistant_repo.get_by_id("A-DUTY")
+        assistant.resign()
+        self.assistant_repo.save(assistant)
+        with self.assertRaises(InactiveAssistantError):
+            self.use_case.mark_out_of_service(self._cmd("A-DUTY"))
+        self.machine_repo.save(Machine("M-1", "LAB-1", "PC-01", MachineStatus.OUT_OF_SERVICE))
+        with self.assertRaises(InactiveAssistantError):
+            self.use_case.mark_repaired(self._cmd("A-DUTY"))
+
 
 class RecordAttendanceUseCaseTests(unittest.TestCase):
     """Statement 3.5: check-in/check-out rules of the attendance use case."""
@@ -431,3 +450,185 @@ class RecordAttendanceUseCaseTests(unittest.TestCase):
         self.assertFalse(self.attendance_repo.get_by_id("AR-1").is_closed())
         self.clock.set_time(datetime(2026, 10, 5, 7, 56))
         self.assertTrue(self.use_case.check_out(CheckOutCommand("A-1", shift_id="SH-1")).record.is_closed())
+
+    def test_check_in_rejects_too_early_too_late_inactive_closed_month_and_duplicate_shift(self) -> None:
+        # Too early (>15 min before 08:00)
+        self.clock.set_time(datetime(2026, 10, 5, 7, 44))
+        with self.assertRaises(StateConflictError):
+            self.use_case.check_in(CheckInCommand("AR-EARLY", "A-1", "SH-1"))
+
+        # At or after shift end (12:00)
+        self.clock.set_time(datetime(2026, 10, 5, 12, 0))
+        with self.assertRaises(StateConflictError):
+            self.use_case.check_in(CheckInCommand("AR-LATE", "A-1", "SH-1"))
+
+        # Inactive assistant
+        self.clock.set_time(datetime(2026, 10, 5, 7, 55))
+        a1 = self.assistant_repo.get_by_id("A-1")
+        a1.resign()
+        self.assistant_repo.save(a1)
+        with self.assertRaises(InactiveAssistantError):
+            self.use_case.check_in(CheckInCommand("AR-INACT", "A-1", "SH-1"))
+
+        # Restore active A-1 and test duplicate attendance on same shift after check-out
+        self.assistant_repo.save(_assistant("A-1"))
+        self.use_case.check_in(CheckInCommand("AR-1", "A-1", "SH-1"))
+        self.clock.set_time(datetime(2026, 10, 5, 9, 0))
+        self.use_case.check_out(CheckOutCommand("A-1"))
+        with self.assertRaises(StateConflictError):
+            self.use_case.check_in(CheckInCommand("AR-DUP", "A-1", "SH-1"))
+
+        # Closed month check
+        closure_repo = InMemoryMonthlyClosureRepository()
+        policy = TariffPolicy("TP-1", date(2026, 1, 1), Money("2000"), Money("2500"), Decimal("25"))
+        closure_repo.save(
+            MonthlyClosure(2026, 10, datetime(2026, 11, 1, 8, 0), "C-SUP", policy, (), Money("0"), Decimal("0"), "ref")
+        )
+        uc_with_closure = RecordAttendanceUseCase(
+            assistant_repo=self.assistant_repo,
+            shift_repo=self.shift_repo,
+            attendance_repo=self.attendance_repo,
+            clock_port=self.clock,
+            closure_repo=closure_repo,
+        )
+        self.clock.set_time(datetime(2026, 10, 5, 13, 0))
+        with self.assertRaises(StateConflictError):
+            uc_with_closure.check_in(CheckInCommand("AR-CLOSED", "A-1", "SH-2"))
+
+    def test_admin_close_open_record_by_authorized_coordinator(self) -> None:
+        coord_repo = InMemoryCoordinatorRepository()
+        coord_repo.save(Coordinator("C-LAB1", "Jorge", CoordinatorRole.LAB_COORDINATOR, "LAB-1"))
+        coord_repo.save(Coordinator("C-LAB2", "Ana", CoordinatorRole.LAB_COORDINATOR, "LAB-2"))
+        notifier = SpyNotificationAdapter()
+        uc = RecordAttendanceUseCase(
+            assistant_repo=self.assistant_repo,
+            shift_repo=self.shift_repo,
+            attendance_repo=self.attendance_repo,
+            clock_port=self.clock,
+            coordinator_repo=coord_repo,
+            notification_port=notifier,
+        )
+        uc.check_in(CheckInCommand("AR-OPEN", "A-1", "SH-1"))
+
+        # Coordinator of another lab is rejected
+        with self.assertRaises(AuthorizationError):
+            uc.admin_close_open_record(
+                AdminCloseAttendanceCommand("AR-OPEN", "C-LAB2", datetime(2026, 10, 5, 11, 30), "Olvidó marcar salida")
+            )
+        # Empty reason is rejected
+        with self.assertRaises(InvariantViolationError):
+            uc.admin_close_open_record(
+                AdminCloseAttendanceCommand("AR-OPEN", "C-LAB1", datetime(2026, 10, 5, 11, 30), "   ")
+            )
+        # Check-out after shift end is rejected
+        with self.assertRaises(InvariantViolationError):
+            uc.admin_close_open_record(
+                AdminCloseAttendanceCommand("AR-OPEN", "C-LAB1", datetime(2026, 10, 5, 12, 30), "Olvidó marcar salida")
+            )
+
+        closed = uc.admin_close_open_record(
+            AdminCloseAttendanceCommand("AR-OPEN", "C-LAB1", datetime(2026, 10, 5, 12, 0), "Olvidó marcar salida")
+        ).record
+        self.assertTrue(closed.is_closed())
+        self.assertEqual(closed.check_out, datetime(2026, 10, 5, 12, 0))
+        self.assertEqual(sorted(n.recipient_id for n in notifier.sent), ["A-1", "C-LAB1"])
+        self.assertIn("Olvidó marcar salida", notifier.for_recipient("A-1")[0].body)
+
+
+class _SpyUnitOfWork:
+    def __init__(self) -> None:
+        self.committed = 0
+        self.rolled_back = 0
+
+    @contextmanager
+    def transaction(self):
+        try:
+            yield
+        except Exception:
+            self.rolled_back += 1
+            raise
+        self.committed += 1
+
+
+class ManageReservationUseCaseTests(unittest.TestCase):
+    """C3 & M3: reservation lifecycle authorization, check-in window, and UoW."""
+
+    MONDAY = date(2026, 10, 5)
+
+    def setUp(self) -> None:
+        self.reservation_repo = InMemoryReservationRepository()
+        self.shift_repo = InMemoryShiftRepository()
+        self.attendance_repo = InMemoryAttendanceRepository()
+        self.assistant_repo = InMemoryAssistantRepository()
+        self.coordinator_repo = InMemoryCoordinatorRepository()
+        self.clock = FakeClock(datetime(2026, 10, 5, 9, 50))
+        self.uow = _SpyUnitOfWork()
+
+        self.assistant_repo.save(_assistant("A-DUTY"))
+        self.assistant_repo.save(_assistant("A-OFF"))
+        inactive = _assistant("A-INACTIVE")
+        inactive.resign()
+        self.assistant_repo.save(inactive)
+        self.coordinator_repo.save(Coordinator("C-LAB1", "Jorge", CoordinatorRole.LAB_COORDINATOR, "LAB-1"))
+        self.coordinator_repo.save(Coordinator("C-LAB2", "Ana", CoordinatorRole.LAB_COORDINATOR, "LAB-2"))
+        self.coordinator_repo.save(Coordinator("C-SUP", "Sofia", CoordinatorRole.SUPPORT_COORDINATOR, None))
+        self.shift_repo.save(Shift("SH-1", "LAB-1", "A-DUTY", TimeSlot(self.MONDAY, time(8, 0), time(12, 0))))
+
+        self.use_case = ManageReservationUseCase(
+            reservation_repo=self.reservation_repo,
+            shift_repo=self.shift_repo,
+            attendance_repo=self.attendance_repo,
+            assistant_repo=self.assistant_repo,
+            coordinator_repo=self.coordinator_repo,
+            clock_port=self.clock,
+            uow=self.uow,
+        )
+
+    def _add_reservation(self, res_id: str = "RES-1", student_id: str = "STU-1") -> Reservation:
+        res = Reservation(
+            res_id, "LAB-1", "M-1", student_id,
+            TimeSlot(self.MONDAY, time(10, 0), time(12, 0)),
+            created_at=datetime(2026, 10, 4, 10, 0),
+        )
+        self.reservation_repo.insert(res)
+        return res
+
+    def test_check_in_authorization_and_early_window(self) -> None:
+        self._add_reservation("RES-1")
+        # Unauthorized actors cannot check in
+        for actor in ("STU-1", "STU-OTHER", "A-OFF", "A-INACTIVE", "C-LAB2", "NOBODY"):
+            with self.subTest(actor=actor), self.assertRaises(AuthorizationError):
+                self.use_case.check_in(CheckInReservationCommand("RES-1", actor))
+
+        # Too early (>15 min before 10:00)
+        self.clock.set_time(datetime(2026, 10, 5, 9, 44))
+        with self.assertRaises(StateConflictError):
+            self.use_case.check_in(CheckInReservationCommand("RES-1", "A-DUTY"))
+
+        # Authorized on-duty assistant checks in within window
+        self.clock.set_time(datetime(2026, 10, 5, 9, 50))
+        checked = self.use_case.check_in(CheckInReservationCommand("RES-1", "A-DUTY")).reservation
+        self.assertEqual(checked.status, ReservationStatus.CHECKED_IN)
+        self.assertEqual(self.uow.rolled_back, 1)
+        self.assertEqual(self.uow.committed, 1)
+
+    def test_cancel_and_complete_authorization(self) -> None:
+        self._add_reservation("RES-CANCEL", student_id="STU-1")
+        for actor in ("STU-OTHER", "A-OFF", "A-INACTIVE", "C-LAB2"):
+            with self.subTest(cancel_actor=actor), self.assertRaises(AuthorizationError):
+                self.use_case.cancel(CancelReservationCommand("RES-CANCEL", actor))
+        cancelled = self.use_case.cancel(CancelReservationCommand("RES-CANCEL", "STU-1")).reservation
+        self.assertEqual(cancelled.status, ReservationStatus.CANCELLED_BY_STUDENT)
+
+        self._add_reservation("RES-COMP", student_id="STU-1")
+        self.use_case.check_in(CheckInReservationCommand("RES-COMP", "C-LAB1"))
+        for actor in ("STU-OTHER", "A-OFF", "C-LAB2"):
+            with self.subTest(complete_actor=actor), self.assertRaises(AuthorizationError):
+                self.use_case.complete(CompleteReservationCommand("RES-COMP", actor))
+        completed = self.use_case.complete(CompleteReservationCommand("RES-COMP", "C-SUP")).reservation
+        self.assertEqual(completed.status, ReservationStatus.COMPLETED)
+
+    def test_in_memory_insert_rejects_duplicate_id(self) -> None:
+        self._add_reservation("RES-DUP")
+        with self.assertRaises(StateConflictError):
+            self._add_reservation("RES-DUP")

@@ -1,7 +1,7 @@
 """Application layer command and result DTOs."""
 
 from dataclasses import dataclass
-from datetime import date, time
+from datetime import date, datetime, time
 
 from compulab.domain.entities import AttendanceRecord, Machine, MonthlyClosure, Reservation, Shift
 from compulab.domain.ports import ExportedPayrollArtifact
@@ -44,6 +44,37 @@ class ReserveMachineCommand:
 @dataclass(frozen=True)
 class ReserveMachineResult:
     """Result of creating a machine reservation."""
+
+    reservation: Reservation
+
+
+@dataclass(frozen=True)
+class CheckInReservationCommand:
+    """Command to check a student in for an active reservation."""
+
+    reservation_id: str
+    actor_id: str
+
+
+@dataclass(frozen=True)
+class CancelReservationCommand:
+    """Command to cancel an active reservation."""
+
+    reservation_id: str
+    actor_id: str
+
+
+@dataclass(frozen=True)
+class CompleteReservationCommand:
+    """Command to mark a checked-in reservation as completed."""
+
+    reservation_id: str
+    actor_id: str
+
+
+@dataclass(frozen=True)
+class ManageReservationResult:
+    """Result of a reservation lifecycle transition."""
 
     reservation: Reservation
 
@@ -98,6 +129,16 @@ class CheckOutCommand:
 
     assistant_id: str
     shift_id: str | None = None
+
+
+@dataclass(frozen=True)
+class AdminCloseAttendanceCommand:
+    """Command for a coordinator to administratively close a forgotten open attendance record."""
+
+    record_id: str
+    coordinator_id: str
+    check_out_time: datetime
+    reason: str
 
 
 @dataclass(frozen=True)

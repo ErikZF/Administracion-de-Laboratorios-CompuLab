@@ -3,7 +3,14 @@
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from compulab.domain.entities import AttendanceRecord, Machine, MonthlyClosure, Reservation, Shift
+from compulab.domain.entities import (
+    Assistant,
+    AttendanceRecord,
+    Machine,
+    MonthlyClosure,
+    Reservation,
+    Shift,
+)
 from compulab.domain.exceptions import (
     AttendanceAlreadyOpenError,
     AttendanceTooShortError,
@@ -23,10 +30,12 @@ from compulab.domain.ports import (
     LaboratoryRepository,
     MachineRepository,
     MonthlyClosureRepository,
+    NoOpUnitOfWork,
     NotificationPort,
     ReservationRepository,
     ShiftRepository,
     TariffPolicyRepository,
+    UnitOfWork,
 )
 from compulab.domain.services import (
     MachineReservationDomainService,
@@ -35,6 +44,7 @@ from compulab.domain.services import (
     is_slot_covered,
 )
 from compulab.domain.value_objects import (
+    AssistantStatus,
     CoordinatorRole,
     MachineStatus,
     ReservationStatus,
@@ -43,20 +53,34 @@ from compulab.domain.value_objects import (
 )
 
 from .dtos import (
+    AdminCloseAttendanceCommand,
     AssignShiftCommand,
     AssignShiftResult,
+    CancelReservationCommand,
     ChangeMachineStatusCommand,
     ChangeMachineStatusResult,
     CheckInCommand,
+    CheckInReservationCommand,
     CheckOutCommand,
     CloseMonthCommand,
     CloseMonthResult,
+    CompleteReservationCommand,
+    ManageReservationResult,
     MarkUncoveredShiftsResult,
     RecordAttendanceResult,
     ReleaseNoShowResult,
     ReserveMachineCommand,
     ReserveMachineResult,
 )
+
+
+def _insert_or_save(repo: object, entity: object) -> None:
+    """Use repo.insert when available to prevent silent overwrites, else repo.save."""
+    insert = getattr(repo, "insert", None)
+    if callable(insert):
+        insert(entity)
+    else:
+        repo.save(entity)  # type: ignore[attr-defined]
 
 
 def _describe_slot(slot: TimeSlot) -> str:
@@ -136,7 +160,7 @@ class AssignShiftUseCase:
             shift_id=command.shift_id,
             assistant_accepted_override=command.assistant_accepted_override,
         )
-        self._shift_repo.save(shift)
+        _insert_or_save(self._shift_repo, shift)
 
         if self._notification_port is not None:
             self._notification_port.notify(
@@ -211,7 +235,7 @@ class ReserveMachineUseCase:
             machine_reservations_on_day=machine_reservations_on_day,
             student_reservations=student_reservations,
         )
-        self._reservation_repo.save(reservation)
+        _insert_or_save(self._reservation_repo, reservation)
 
         if self._notification_port is not None:
             self._notification_port.notify(
@@ -226,6 +250,116 @@ class ReserveMachineUseCase:
         return ReserveMachineResult(reservation=reservation)
 
 
+class ManageReservationUseCase:
+    """Lifecycle transitions (check-in, cancel, complete) with actor authorization."""
+
+    EARLY_DUTY_MINUTES = 15
+
+    def __init__(
+        self,
+        reservation_repo: ReservationRepository,
+        shift_repo: ShiftRepository,
+        attendance_repo: AttendanceRepository,
+        assistant_repo: AssistantRepository,
+        coordinator_repo: CoordinatorRepository,
+        clock_port: ClockPort,
+        uow: UnitOfWork | None = None,
+    ) -> None:
+        self._reservation_repo = reservation_repo
+        self._shift_repo = shift_repo
+        self._attendance_repo = attendance_repo
+        self._assistant_repo = assistant_repo
+        self._coordinator_repo = coordinator_repo
+        self._clock_port = clock_port
+        self._uow = uow or NoOpUnitOfWork()
+
+    def check_in(self, command: CheckInReservationCommand) -> ManageReservationResult:
+        """Check in an active reservation (active on-duty assistant or lab/support coordinator)."""
+        reservation = self._require_reservation(command.reservation_id)
+        now = self._clock_port.now()
+        if not self._is_lab_staff_authorized(command.actor_id, reservation.lab_id, now):
+            raise AuthorizationError(
+                f"Actor {command.actor_id or 'unknown'} is not authorized to check in "
+                f"reservation {reservation.reservation_id} in lab {reservation.lab_id}."
+            )
+        with self._uow.transaction():
+            reservation.check_in(now)
+            self._reservation_repo.save(reservation)
+        return ManageReservationResult(reservation=reservation)
+
+    def cancel(self, command: CancelReservationCommand) -> ManageReservationResult:
+        """Cancel an active reservation (owner student, active on-duty assistant, or coordinator)."""
+        reservation = self._require_reservation(command.reservation_id)
+        now = self._clock_port.now()
+        if command.actor_id != reservation.student_id and not self._is_lab_staff_authorized(
+            command.actor_id, reservation.lab_id, now
+        ):
+            raise AuthorizationError(
+                f"Actor {command.actor_id or 'unknown'} is not authorized to cancel "
+                f"reservation {reservation.reservation_id}."
+            )
+        with self._uow.transaction():
+            reservation.cancel_by_student()
+            self._reservation_repo.save(reservation)
+        return ManageReservationResult(reservation=reservation)
+
+    def complete(self, command: CompleteReservationCommand) -> ManageReservationResult:
+        """Complete a checked-in reservation (owner student, active on-duty assistant, or coordinator)."""
+        reservation = self._require_reservation(command.reservation_id)
+        now = self._clock_port.now()
+        if command.actor_id != reservation.student_id and not self._is_lab_staff_authorized(
+            command.actor_id, reservation.lab_id, now
+        ):
+            raise AuthorizationError(
+                f"Actor {command.actor_id or 'unknown'} is not authorized to complete "
+                f"reservation {reservation.reservation_id}."
+            )
+        with self._uow.transaction():
+            reservation.complete()
+            self._reservation_repo.save(reservation)
+        return ManageReservationResult(reservation=reservation)
+
+    def _require_reservation(self, reservation_id: str) -> Reservation:
+        reservation = self._reservation_repo.get_by_id(reservation_id)
+        if reservation is None:
+            raise NotFoundError(f"Reservation {reservation_id} was not found.")
+        return reservation
+
+    def _is_lab_staff_authorized(self, actor_id: str, lab_id: str, now: datetime) -> bool:
+        if not actor_id:
+            return False
+        assistant = self._assistant_repo.get_by_id(actor_id)
+        if assistant is not None:
+            if assistant.status != AssistantStatus.ACTIVE:
+                return False
+            return self._is_assistant_on_duty(actor_id, lab_id, now)
+        coordinator = self._coordinator_repo.get_by_id(actor_id)
+        if coordinator is None:
+            return False
+        try:
+            coordinator.assert_can_manage_lab(lab_id)
+        except AuthorizationError:
+            return False
+        return True
+
+    def _is_assistant_on_duty(self, assistant_id: str, lab_id: str, now: datetime) -> bool:
+        if any(
+            not record.is_closed() and record.lab_id == lab_id
+            for record in self._attendance_repo.list_by_assistant(assistant_id)
+        ):
+            return True
+        early = timedelta(minutes=self.EARLY_DUTY_MINUTES)
+        for day in sorted({now.date(), (now + early).date()}):
+            for shift in self._shift_repo.list_by_lab_and_date(lab_id, day):
+                if (
+                    shift.assistant_id == assistant_id
+                    and shift.status == ShiftStatus.SCHEDULED
+                    and shift.slot.start_datetime() - early <= now < shift.slot.end_datetime()
+                ):
+                    return True
+        return False
+
+
 class ReleaseNoShowReservationsUseCase:
     """Release active reservations whose 15-minute check-in window has elapsed."""
 
@@ -234,21 +368,58 @@ class ReleaseNoShowReservationsUseCase:
         reservation_repo: ReservationRepository,
         clock_port: ClockPort,
         notification_port: NotificationPort | None = None,
+        shift_repo: ShiftRepository | None = None,
+        attendance_repo: AttendanceRepository | None = None,
+        lab_repo: LaboratoryRepository | None = None,
+        coordinator_repo: CoordinatorRepository | None = None,
     ) -> None:
         self._reservation_repo = reservation_repo
         self._clock_port = clock_port
         self._notification_port = notification_port
+        self._shift_repo = shift_repo
+        self._attendance_repo = attendance_repo
+        self._lab_repo = lab_repo
+        self._coordinator_repo = coordinator_repo
 
     def execute(self) -> ReleaseNoShowResult:
-        """Scan eligible active reservations and mark overdue ones as RELEASED_NO_SHOW."""
+        """Scan eligible active reservations and mark overdue ones as RELEASED_NO_SHOW.
+
+        When shift_repo and attendance_repo are provided, if the scheduled shift(s)
+        covering a reservation have no check-in record, the student is not blamed for
+        a no-show: the reservation is cancelled by the system and coordinators are
+        alerted that the shift has no check-in past 15 minutes.
+        """
         now = self._clock_port.now()
         cutoff = now - timedelta(minutes=Reservation.NO_SHOW_GRACE_MINUTES)
         candidates = self._reservation_repo.list_active_before(cutoff)
 
         released_ids: list[str] = []
+        notified_shifts: set[str] = set()
         for reservation in candidates:
             if not reservation.is_no_show(now):
                 continue
+
+            uncovered_shifts = self._uncovered_scheduled_shifts(reservation)
+            if uncovered_shifts:
+                reservation.cancel_by_system()
+                self._reservation_repo.save(reservation)
+                lab_name = self._lab_name(reservation.lab_id)
+                if self._notification_port is not None:
+                    self._notification_port.notify(
+                        recipient_id=reservation.student_id,
+                        subject="Reserva cancelada: turno sin asistente",
+                        body=(
+                            f"Se canceló su reserva {reservation.reservation_id} en {lab_name} del "
+                            f"{_describe_slot(reservation.slot)}, porque ningún asistente marcó "
+                            "entrada para cubrir el turno y el laboratorio no se abrió a tiempo. "
+                            "Esta cancelación no se registra como ausencia suya."
+                        ),
+                    )
+                    self._notify_coordinators_missing_checkin(
+                        uncovered_shifts, lab_name, notified_shifts
+                    )
+                continue
+
             reservation.release_no_show(now)
             self._reservation_repo.save(reservation)
             released_ids.append(reservation.reservation_id)
@@ -267,6 +438,64 @@ class ReleaseNoShowReservationsUseCase:
             released_reservation_ids=tuple(released_ids),
             released_count=len(released_ids),
         )
+
+    def _uncovered_scheduled_shifts(self, reservation: Reservation) -> list[Shift]:
+        """Return covering SCHEDULED shifts when none of them has an attendance check-in."""
+        if self._shift_repo is None or self._attendance_repo is None:
+            return []
+        lab_shifts = self._shift_repo.list_by_lab_and_date(
+            reservation.lab_id, reservation.slot.day_date
+        )
+        covering = [
+            s
+            for s in lab_shifts
+            if s.status == ShiftStatus.SCHEDULED and s.slot.overlaps_with(reservation.slot)
+        ]
+        if not covering:
+            return []
+        for shift in covering:
+            if any(
+                record.shift_id == shift.shift_id
+                for record in self._attendance_repo.list_by_assistant(shift.assistant_id)
+            ):
+                return []
+        return covering
+
+    def _lab_name(self, lab_id: str) -> str:
+        lab = self._lab_repo.get_by_id(lab_id) if self._lab_repo is not None else None
+        return lab.name if lab is not None else lab_id
+
+    def _notify_coordinators_missing_checkin(
+        self,
+        shifts: list[Shift],
+        lab_name: str,
+        notified_shifts: set[str],
+    ) -> None:
+        if self._notification_port is None or self._coordinator_repo is None:
+            return
+        for shift in shifts:
+            if shift.shift_id in notified_shifts:
+                continue
+            notified_shifts.add(shift.shift_id)
+            recipients = {
+                c.coordinator_id
+                for c in self._coordinator_repo.list_by_role(CoordinatorRole.LAB_COORDINATOR)
+                if c.assigned_lab_id == shift.lab_id
+            }
+            recipients.update(
+                c.coordinator_id
+                for c in self._coordinator_repo.list_by_role(CoordinatorRole.SUPPORT_COORDINATOR)
+            )
+            for recipient_id in sorted(recipients):
+                self._notification_port.notify(
+                    recipient_id=recipient_id,
+                    subject=f"Turno sin marcar entrada: {lab_name}",
+                    body=(
+                        f"El turno {shift.shift_id} ({shift.assistant_id}) en {lab_name} del "
+                        f"{_describe_slot(shift.slot)} no registra entrada después de "
+                        f"{Reservation.NO_SHOW_GRACE_MINUTES} minutos y afectó reservas activas."
+                    ),
+                )
 
 
 class MarkUncoveredShiftsUseCase:
@@ -294,6 +523,7 @@ class MarkUncoveredShiftsUseCase:
         lab_repo: LaboratoryRepository | None = None,
         assistant_repo: AssistantRepository | None = None,
         closure_repo: MonthlyClosureRepository | None = None,
+        uow: UnitOfWork | None = None,
     ) -> None:
         self._shift_repo = shift_repo
         self._attendance_repo = attendance_repo
@@ -304,6 +534,7 @@ class MarkUncoveredShiftsUseCase:
         self._lab_repo = lab_repo
         self._assistant_repo = assistant_repo
         self._closure_repo = closure_repo
+        self._uow = uow or NoOpUnitOfWork()
 
     def execute(self) -> MarkUncoveredShiftsResult:
         """Mark every ended shift without check-in as UNCOVERED and tell who must know."""
@@ -312,24 +543,25 @@ class MarkUncoveredShiftsUseCase:
         cancelled_ids: list[str] = []
         closed_months: dict[tuple[int, int], bool] = {}
 
-        for shift in self._shift_repo.list_scheduled_ended_by(now):
-            if shift.status != ShiftStatus.SCHEDULED or shift.slot.end_datetime() > now:
-                continue
-            month = (shift.slot.day_date.year, shift.slot.day_date.month)
-            if month not in closed_months:
-                closed_months[month] = (
-                    self._closure_repo is not None
-                    and self._closure_repo.get_by_month(*month) is not None
-                )
-            if closed_months[month] or self._has_attendance(shift):
-                continue
+        with self._uow.transaction():
+            for shift in self._shift_repo.list_scheduled_ended_by(now):
+                if shift.status != ShiftStatus.SCHEDULED or shift.slot.end_datetime() > now:
+                    continue
+                month = (shift.slot.day_date.year, shift.slot.day_date.month)
+                if month not in closed_months:
+                    closed_months[month] = (
+                        self._closure_repo is not None
+                        and self._closure_repo.get_by_month(*month) is not None
+                    )
+                if closed_months[month] or self._has_attendance(shift):
+                    continue
 
-            shift.mark_uncovered()
-            self._shift_repo.save(shift)
-            uncovered_ids.append(shift.shift_id)
-            lab_name = self._lab_name(shift.lab_id)
-            self._notify_coordinators(shift, lab_name)
-            cancelled_ids.extend(self._cancel_uncovered_reservations(shift, lab_name))
+                shift.mark_uncovered()
+                self._shift_repo.save(shift)
+                uncovered_ids.append(shift.shift_id)
+                lab_name = self._lab_name(shift.lab_id)
+                self._notify_coordinators(shift, lab_name)
+                cancelled_ids.extend(self._cancel_uncovered_reservations(shift, lab_name))
 
         return MarkUncoveredShiftsResult(
             uncovered_shift_ids=tuple(uncovered_ids),
@@ -442,6 +674,7 @@ class ChangeMachineStatusUseCase:
         clock_port: ClockPort,
         notification_port: NotificationPort | None = None,
         lab_repo: LaboratoryRepository | None = None,
+        uow: UnitOfWork | None = None,
     ) -> None:
         self._machine_repo = machine_repo
         self._reservation_repo = reservation_repo
@@ -452,6 +685,7 @@ class ChangeMachineStatusUseCase:
         self._clock_port = clock_port
         self._notification_port = notification_port
         self._lab_repo = lab_repo
+        self._uow = uow or NoOpUnitOfWork()
 
     def execute(self, command: ChangeMachineStatusCommand) -> ChangeMachineStatusResult:
         """Toggle: an IN_SERVICE machine goes out of service, any other one is repaired."""
@@ -482,35 +716,42 @@ class ChangeMachineStatusUseCase:
 
     def _mark_out_of_service(self, machine: Machine, actor_id: str) -> ChangeMachineStatusResult:
         now = self._clock_port.now()
-        if self._assistant_repo.get_by_id(actor_id) is None:
+        assistant = self._assistant_repo.get_by_id(actor_id)
+        if assistant is None:
             raise AuthorizationError(
                 f"{actor_id or 'An unknown actor'} is not an assistant: only the assistant on duty "
                 f"in lab {machine.lab_id} can mark machine {machine.machine_id} out of service."
             )
+        assistant.assert_active()
         if not self._is_on_duty(actor_id, machine.lab_id, now):
             raise AuthorizationError(
                 f"Assistant {actor_id} is not on duty in lab {machine.lab_id}: only the assistant "
                 f"on duty can mark machine {machine.machine_id} out of service."
             )
 
-        machine.mark_out_of_service()
-        self._machine_repo.save(machine)
-
         lab_name = self._lab_name(machine.lab_id)
         cancelled: list[str] = []
-        for reservation in self._reservation_repo.list_all():
-            # RN 4.2: the machine's pending reservations (not yet used and not yet over)
-            # are cancelled and each affected student is told.
-            if (
-                reservation.machine_id != machine.machine_id
-                or reservation.status != ReservationStatus.ACTIVE
-                or reservation.slot.end_datetime() <= now
-            ):
-                continue
-            reservation.cancel_by_system()
-            self._reservation_repo.save(reservation)
-            cancelled.append(reservation.reservation_id)
-            if self._notification_port is not None:
+        cancelled_reservations: list[Reservation] = []
+        with self._uow.transaction():
+            machine.mark_out_of_service()
+            self._machine_repo.save(machine)
+
+            for reservation in self._reservation_repo.list_all():
+                # RN 4.2: the machine's pending reservations (not yet used and not yet over)
+                # are cancelled and each affected student is told.
+                if (
+                    reservation.machine_id != machine.machine_id
+                    or reservation.status != ReservationStatus.ACTIVE
+                    or reservation.slot.end_datetime() <= now
+                ):
+                    continue
+                reservation.cancel_by_system()
+                self._reservation_repo.save(reservation)
+                cancelled.append(reservation.reservation_id)
+                cancelled_reservations.append(reservation)
+
+        if self._notification_port is not None:
+            for reservation in cancelled_reservations:
                 self._notification_port.notify(
                     recipient_id=reservation.student_id,
                     subject="Reserva cancelada: equipo fuera de servicio",
@@ -525,7 +766,9 @@ class ChangeMachineStatusUseCase:
 
     def _mark_repaired(self, machine: Machine, actor_id: str) -> ChangeMachineStatusResult:
         now = self._clock_port.now()
-        if self._assistant_repo.get_by_id(actor_id) is not None:
+        assistant = self._assistant_repo.get_by_id(actor_id)
+        if assistant is not None:
+            assistant.assert_active()
             if not self._is_on_duty(actor_id, machine.lab_id, now):
                 raise AuthorizationError(
                     f"Assistant {actor_id} is not on duty in lab {machine.lab_id}: only the "
@@ -541,8 +784,9 @@ class ChangeMachineStatusUseCase:
                 )
             coordinator.assert_can_manage_lab(machine.lab_id)
 
-        machine.mark_repaired()
-        self._machine_repo.save(machine)
+        with self._uow.transaction():
+            machine.mark_repaired()
+            self._machine_repo.save(machine)
         return ChangeMachineStatusResult(machine=machine, cancelled_reservation_ids=())
 
     def _is_on_duty(self, assistant_id: str, lab_id: str, now: datetime) -> bool:
@@ -571,13 +815,20 @@ class ChangeMachineStatusUseCase:
 class RecordAttendanceUseCase:
     """Statement 3.5: an assistant clocks in and out of a shift at ClockPort.now().
 
-    Check-in: the assistant and the shift must exist (NotFoundError), the shift must be
-    the assistant's and still SCHEDULED (StateConflictError), and the assistant must
-    not have another open record (AttendanceAlreadyOpenError).
+    Check-in: the assistant and the shift must exist (NotFoundError), the assistant must
+    be active (InactiveAssistantError), the shift must be the assistant's and still
+    SCHEDULED (StateConflictError), the assistant must not have another open record
+    (AttendanceAlreadyOpenError), the month must not be closed, the shift must not
+    already have an attendance record, and check-in must occur within
+    [shift.start - 15m, shift.end) (StateConflictError).
     Check-out: closes the assistant's latest open record (of ``shift_id`` when given;
     NotFoundError if none); it must be at least one minute after the check-in
     (AttendanceTooShortError).
+    Admin close: allows an authorized coordinator to close a forgotten open record
+    with an explicit check_out_time <= shift.end and a reason.
     """
+
+    EARLY_CHECKIN_MINUTES = 15
 
     def __init__(
         self,
@@ -585,15 +836,22 @@ class RecordAttendanceUseCase:
         shift_repo: ShiftRepository,
         attendance_repo: AttendanceRepository,
         clock_port: ClockPort,
+        closure_repo: MonthlyClosureRepository | None = None,
+        coordinator_repo: CoordinatorRepository | None = None,
+        notification_port: NotificationPort | None = None,
     ) -> None:
         self._assistant_repo = assistant_repo
         self._shift_repo = shift_repo
         self._attendance_repo = attendance_repo
         self._clock_port = clock_port
+        self._closure_repo = closure_repo
+        self._coordinator_repo = coordinator_repo
+        self._notification_port = notification_port
 
     def check_in(self, command: CheckInCommand) -> RecordAttendanceResult:
         """Open an attendance record for one of the assistant's SCHEDULED shifts."""
-        self._require_assistant(command.assistant_id)
+        assistant = self._require_assistant(command.assistant_id)
+        assistant.assert_active()
         shift = self._shift_repo.get_by_id(command.shift_id)
         if shift is None:
             raise NotFoundError(f"Shift {command.shift_id} was not found.")
@@ -613,16 +871,45 @@ class RecordAttendanceUseCase:
                 f"Assistant {command.assistant_id} already has an open attendance record "
                 f"({open_record.record_id})."
             )
+        if (
+            self._closure_repo is not None
+            and self._closure_repo.get_by_month(shift.slot.day_date.year, shift.slot.day_date.month)
+            is not None
+        ):
+            raise StateConflictError(
+                f"Cannot check in to shift {shift.shift_id}: month "
+                f"{shift.slot.day_date.year:04d}-{shift.slot.day_date.month:02d} is closed."
+            )
+        if any(
+            existing.shift_id == shift.shift_id
+            for existing in self._attendance_repo.list_by_assistant(command.assistant_id)
+        ):
+            raise StateConflictError(
+                f"Shift {shift.shift_id} already has a recorded attendance."
+            )
+
+        now = self._clock_port.now()
+        earliest = shift.slot.start_datetime() - timedelta(minutes=self.EARLY_CHECKIN_MINUTES)
+        if now < earliest:
+            raise StateConflictError(
+                f"Too early to check in for shift {shift.shift_id}: check-in opens at "
+                f"{earliest.strftime('%Y-%m-%d %H:%M')}."
+            )
+        if now >= shift.slot.end_datetime():
+            raise StateConflictError(
+                f"Too late to check in for shift {shift.shift_id}: shift ended at "
+                f"{shift.slot.end_datetime().strftime('%Y-%m-%d %H:%M')}."
+            )
 
         record = AttendanceRecord(
             record_id=command.record_id,
             shift_id=shift.shift_id,
             assistant_id=command.assistant_id,
             lab_id=shift.lab_id,
-            check_in=self._clock_port.now(),
+            check_in=now,
             check_out=None,
         )
-        self._attendance_repo.save(record)
+        _insert_or_save(self._attendance_repo, record)
         return RecordAttendanceResult(record=record)
 
     def check_out(self, command: CheckOutCommand) -> RecordAttendanceResult:
@@ -643,9 +930,83 @@ class RecordAttendanceUseCase:
         self._attendance_repo.save(record)
         return RecordAttendanceResult(record=record)
 
-    def _require_assistant(self, assistant_id: str) -> None:
-        if self._assistant_repo.get_by_id(assistant_id) is None:
+    def admin_close_open_record(
+        self, command: AdminCloseAttendanceCommand
+    ) -> RecordAttendanceResult:
+        """Administratively close a forgotten open attendance record by an authorized coordinator."""
+        if not isinstance(command.reason, str) or not command.reason.strip():
+            raise InvariantViolationError("reason must be a non-empty string.")
+        if not isinstance(command.check_out_time, datetime):
+            raise InvariantViolationError("check_out_time must be a valid datetime.")
+        if self._coordinator_repo is None:
+            raise AuthorizationError("Coordinator repository is not configured for admin checkout.")
+
+        coordinator = self._coordinator_repo.get_by_id(command.coordinator_id)
+        if coordinator is None:
+            raise AuthorizationError(
+                f"Coordinator {command.coordinator_id} was not found or is not authorized."
+            )
+        record = self._attendance_repo.get_by_id(command.record_id)
+        if record is None:
+            raise NotFoundError(f"Attendance record {command.record_id} was not found.")
+        if record.is_closed():
+            raise StateConflictError(f"Attendance record {record.record_id} is already closed.")
+
+        shift = self._shift_repo.get_by_id(record.shift_id)
+        if shift is None:
+            raise NotFoundError(f"Shift {record.shift_id} was not found.")
+        coordinator.assert_can_manage_lab(shift.lab_id)
+
+        if (
+            self._closure_repo is not None
+            and self._closure_repo.get_by_month(record.check_in.year, record.check_in.month)
+            is not None
+        ):
+            raise StateConflictError(
+                f"Cannot close attendance record {record.record_id}: month "
+                f"{record.check_in.year:04d}-{record.check_in.month:02d} is already closed."
+            )
+
+        if command.check_out_time <= record.check_in:
+            raise InvariantViolationError("check_out_time must be strictly after check_in.")
+        if command.check_out_time > shift.slot.end_datetime():
+            raise InvariantViolationError(
+                f"check_out_time ({command.check_out_time.strftime('%Y-%m-%d %H:%M')}) cannot "
+                f"exceed shift end ({shift.slot.end_datetime().strftime('%Y-%m-%d %H:%M')})."
+            )
+        if command.check_out_time.replace(second=0, microsecond=0) <= record.check_in.replace(
+            second=0, microsecond=0
+        ):
+            raise AttendanceTooShortError(
+                "Administrative check-out must be at least one minute after check-in "
+                f"({record.check_in.strftime('%Y-%m-%d %H:%M')})."
+            )
+
+        record.close_attendance(command.check_out_time)
+        self._attendance_repo.save(record)
+
+        if self._notification_port is not None:
+            cleaned_reason = command.reason.strip()
+            body = (
+                f"El registro de asistencia {record.record_id} del turno {record.shift_id} "
+                f"fue cerrado administrativamente por {coordinator.full_name} "
+                f"({coordinator.coordinator_id}) con hora de salida "
+                f"{command.check_out_time.strftime('%Y-%m-%d %H:%M')}. Motivo: {cleaned_reason}."
+            )
+            for recipient_id in (record.assistant_id, coordinator.coordinator_id):
+                self._notification_port.notify(
+                    recipient_id=recipient_id,
+                    subject="Cierre administrativo de asistencia",
+                    body=body,
+                )
+
+        return RecordAttendanceResult(record=record)
+
+    def _require_assistant(self, assistant_id: str) -> Assistant:
+        assistant = self._assistant_repo.get_by_id(assistant_id)
+        if assistant is None:
             raise NotFoundError(f"Assistant {assistant_id} was not found.")
+        return assistant
 
     def _latest_open_record(
         self, assistant_id: str, shift_id: str | None = None
@@ -673,6 +1034,7 @@ class CloseMonthUseCase:
         clock_port: ClockPort,
         domain_service: PayrollConsolidationDomainService | None = None,
         shift_repo: ShiftRepository | None = None,
+        uow: UnitOfWork | None = None,
     ) -> None:
         # shift_repo is needed to apply the surcharge by scheduled shift start;
         # it is optional only so older wiring keeps working (check-in fallback).
@@ -686,6 +1048,7 @@ class CloseMonthUseCase:
         self._clock_port = clock_port
         self._shift_repo = shift_repo
         self._domain_service = domain_service or PayrollConsolidationDomainService()
+        self._uow = uow or NoOpUnitOfWork()
 
     def execute(self, command: CloseMonthCommand) -> CloseMonthResult:
         """Validate closure preconditions, consolidate hours, export Becas file, and save."""
@@ -771,7 +1134,8 @@ class CloseMonthUseCase:
             total_excess_hours=total_excess_hours,
             export_reference=export_artifact.reference,
         )
-        self._closure_repo.save(closure)
+        with self._uow.transaction():
+            self._closure_repo.save(closure)
 
         support_recipients = {
             c.coordinator_id

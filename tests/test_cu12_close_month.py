@@ -260,16 +260,35 @@ class CloseMonthUseCaseTests(unittest.TestCase):
                 "surcharge_rate",
                 "total_pay",
                 "currency",
+                "period",
+                "student_id",
             ],
         )
         # AST-A: 4h * 2000 = 8000.00; AST-B: 2h * 3125.00 = 6250.00; Total = 14250.00
         self.assertEqual(rows[1][0], "AST-A")
         self.assertEqual(rows[1][8], "8000.00")
+        self.assertEqual(rows[1][10], "2026-10")
+        self.assertEqual(rows[1][11], "20230010")
         self.assertEqual(rows[2][0], "AST-B")
         self.assertEqual(rows[2][8], "6250.00")
-        self.assertEqual(rows[3][0], "TOTAL")
+        self.assertEqual(rows[2][10], "2026-10")
+        self.assertEqual(rows[2][11], "20230011")
+        self.assertEqual(rows[3][0], "# TOTAL")
         self.assertEqual(rows[3][8], "14250.00")
         self.assertEqual(rows[3][9], "CRC")
+        self.assertEqual(rows[3][10], "2026-10")
+
+    def test_becas_csv_neutralizes_formula_injection(self) -> None:
+        evil = Assistant(
+            "AST-EVIL", "=20230099", "+CMD|'/C calc'!A0", AssistantCategory.CATEGORY_A, Decimal("10")
+        )
+        self.assistant_repo.save(evil)
+        self._attend("AR-E", "SH-E", "AST-EVIL", datetime(2026, 10, 5, 8, 0), datetime(2026, 10, 5, 10, 0))
+
+        result = self.use_case.execute(CloseMonthCommand(2026, 10, "COORD-SUP"))
+        rows = list(csv.reader(io.StringIO(result.export_artifact.content)))
+        self.assertEqual(rows[1][1], "'+CMD|'/C calc'!A0")
+        self.assertEqual(rows[1][11], "'=20230099")
 
     def test_becas_csv_hours_have_two_decimals_and_no_exponent(self) -> None:
         # 08:00-12:20 is 4.333... h; paid minus worked leaves Decimal('0E-27') of excess.

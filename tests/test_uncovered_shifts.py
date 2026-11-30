@@ -9,7 +9,10 @@ from datetime import date, datetime, time
 from decimal import Decimal
 import unittest
 
-from compulab.application.use_cases import MarkUncoveredShiftsUseCase
+from compulab.application.use_cases import (
+    MarkUncoveredShiftsUseCase,
+    ReleaseNoShowReservationsUseCase,
+)
 from compulab.domain.entities import (
     Assistant,
     AttendanceRecord,
@@ -244,6 +247,70 @@ class MarkUncoveredShiftsUseCaseTests(unittest.TestCase):
         self.assertEqual(result.uncovered_shift_ids, ("SH-1",))
         self.assertEqual(result.cancelled_reservation_ids, ("R-1",))
         self.assertEqual(self.notifier.sent, [])
+
+    def test_noshow_release_does_not_blame_student_when_shift_has_no_checkin(self) -> None:
+        self._shift("SH-NOCHECKIN", time(8, 0), time(12, 0))
+        res = self._reservation("R-BLAMELESS", time(8, 0), time(10, 0), student_id="STU-1")
+        self.clock.set_time(datetime(2026, 11, 2, 8, 16))
+
+        release_uc = ReleaseNoShowReservationsUseCase(
+            reservation_repo=self.reservation_repo,
+            clock_port=self.clock,
+            notification_port=self.notifier,
+            shift_repo=self.shift_repo,
+            attendance_repo=self.attendance_repo,
+            lab_repo=self.lab_repo,
+            coordinator_repo=self.coord_repo,
+        )
+        result = release_uc.execute()
+
+        # Student is NOT blamed for no-show; reservation is cancelled by system instead.
+        self.assertEqual(result.released_count, 0)
+        self.assertEqual(result.released_reservation_ids, ())
+        self.assertEqual(
+            self.reservation_repo.get_by_id(res.reservation_id).status,
+            ReservationStatus.CANCELLED_BY_SYSTEM,
+        )
+        student_notices = self.notifier.for_recipient("STU-1")
+        self.assertEqual(len(student_notices), 1)
+        self.assertEqual(student_notices[0].subject, "Reserva cancelada: turno sin asistente")
+        self.assertIn("no se registra como ausencia", student_notices[0].body)
+
+        # Lab coordinator and support coordinator are alerted that the shift has no check-in.
+        self.assertEqual(len(self.notifier.for_recipient("C-L1")), 1)
+        self.assertEqual(len(self.notifier.for_recipient("C-SUP")), 1)
+        self.assertIn("SH-NOCHECKIN", self.notifier.for_recipient("C-L1")[0].body)
+        self.assertEqual(self.notifier.for_recipient("C-L2"), [])
+
+    def test_noshow_release_still_releases_when_assistant_checked_in(self) -> None:
+        self._shift("SH-OPENED", time(8, 0), time(12, 0))
+        self.attendance_repo.save(
+            AttendanceRecord("AR-1", "SH-OPENED", "AST-1", "LAB-1", datetime(2026, 11, 2, 7, 55))
+        )
+        res = self._reservation("R-NOSHOW", time(8, 0), time(10, 0), student_id="STU-1")
+        self.clock.set_time(datetime(2026, 11, 2, 8, 16))
+
+        release_uc = ReleaseNoShowReservationsUseCase(
+            reservation_repo=self.reservation_repo,
+            clock_port=self.clock,
+            notification_port=self.notifier,
+            shift_repo=self.shift_repo,
+            attendance_repo=self.attendance_repo,
+            lab_repo=self.lab_repo,
+            coordinator_repo=self.coord_repo,
+        )
+        result = release_uc.execute()
+
+        self.assertEqual(result.released_count, 1)
+        self.assertEqual(result.released_reservation_ids, ("R-NOSHOW",))
+        self.assertEqual(
+            self.reservation_repo.get_by_id(res.reservation_id).status,
+            ReservationStatus.RELEASED_NO_SHOW,
+        )
+        self.assertEqual(
+            self.notifier.for_recipient("STU-1")[0].subject,
+            "Reserva liberada por no presentarse",
+        )
 
 
 if __name__ == "__main__":
