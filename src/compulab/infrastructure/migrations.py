@@ -85,14 +85,10 @@ def discover_migrations(directory: Path | None = None) -> list[Migration]:
     for path in sorted(root.glob("*.sql")):
         match = _FILENAME_RE.match(path.name)
         if match is None:
-            raise MigrationError(
-                f"Invalid migration filename '{path.name}' (expected NNN_description.sql)."
-            )
+            raise MigrationError(f"Invalid migration filename '{path.name}' (expected NNN_description.sql).")
         version = match.group("version")
         if version in seen:
-            raise MigrationError(
-                f"Duplicate migration version {version}: {seen[version].name} and {path.name}."
-            )
+            raise MigrationError(f"Duplicate migration version {version}: {seen[version].name} and {path.name}.")
         seen[version] = path
         migrations.append(
             Migration(
@@ -110,9 +106,7 @@ def _psycopg() -> Any:
     try:
         import psycopg
     except ImportError as exc:  # pragma: no cover - depends on the environment
-        raise MigrationError(
-            "PostgreSQL support requires psycopg 3: pip install -r requirements.txt"
-        ) from exc
+        raise MigrationError("PostgreSQL support requires psycopg 3: pip install -r requirements.txt") from exc
     return psycopg
 
 
@@ -170,8 +164,7 @@ def apply_migrations(
                 with conn.transaction():
                     conn.execute(migration.sql)
                     conn.execute(
-                        "INSERT INTO schema_migrations (version, name, checksum) "
-                        "VALUES (%s, %s, %s)",
+                        "INSERT INTO schema_migrations (version, name, checksum) VALUES (%s, %s, %s)",
                         (migration.version, migration.name, migration.checksum),
                     )
                 logger.info(
@@ -187,9 +180,7 @@ def apply_migrations(
         conn.close()
 
 
-def migration_status(
-    database_url: str, directory: Path | None = None
-) -> list[tuple[Migration, bool]]:
+def migration_status(database_url: str, directory: Path | None = None) -> list[tuple[Migration, bool]]:
     """Return (migration, is_applied) for every migration file."""
     migrations = discover_migrations(directory)
     conn = _connect(database_url)
@@ -227,9 +218,7 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("COMPULAB_DATABASE_URL", ""),
         help="PostgreSQL URL (default: $COMPULAB_DATABASE_URL).",
     )
-    parser.add_argument(
-        "--migrations-dir", type=Path, default=None, help="Directory with NNN_*.sql files."
-    )
+    parser.add_argument("--migrations-dir", type=Path, default=None, help="Directory with NNN_*.sql files.")
     parser.add_argument(
         "--wait",
         type=float,

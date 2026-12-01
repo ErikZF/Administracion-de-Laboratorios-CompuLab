@@ -298,9 +298,7 @@ def build_state_payload(
             (
                 r.duration_hours()
                 for r in all_reservations
-                if r.lab_id == lab.lab_id
-                and r.counts_toward_weekly_limit()
-                and r.slot.iso_week() == current_week
+                if r.lab_id == lab.lab_id and r.counts_toward_weekly_limit() and r.slot.iso_week() == current_week
             ),
             Decimal("0"),
         )
@@ -309,9 +307,7 @@ def build_state_payload(
 
         capacity_hours = lab_week_shift_hours * Decimal(max(in_service, 1))
         occupancy_pct = (
-            float((lab_week_res_hours / capacity_hours) * Decimal("100"))
-            if capacity_hours > Decimal("0")
-            else 0.0
+            float((lab_week_res_hours / capacity_hours) * Decimal("100")) if capacity_hours > Decimal("0") else 0.0
         )
 
         labs_payload.append(
@@ -333,15 +329,9 @@ def build_state_payload(
 
     assistants_payload: list[dict[str, Any]] = []
     for assistant in assistants:
-        week_shifts = container.shift_repo.list_by_assistant_and_week(
-            assistant.assistant_id, iso_year, iso_week
-        )
+        week_shifts = container.shift_repo.list_by_assistant_and_week(assistant.assistant_id, iso_year, iso_week)
         assigned_week_hours = sum(
-            (
-                s.duration_hours()
-                for s in week_shifts
-                if s.status in (ShiftStatus.SCHEDULED, ShiftStatus.COMPLETED)
-            ),
+            (s.duration_hours() for s in week_shifts if s.status in (ShiftStatus.SCHEDULED, ShiftStatus.COMPLETED)),
             Decimal("0"),
         )
         assistants_payload.append(
@@ -385,10 +375,7 @@ def build_state_payload(
                 "full_name": student.full_name,
                 "email": (
                     student.email
-                    if (
-                        not redact_emails
-                        and viewer_role in ("coordinator", "support")
-                    )
+                    if (not redact_emails and viewer_role in ("coordinator", "support"))
                     or student.student_id == viewer_persona_id
                     else ""
                 ),
@@ -547,9 +534,7 @@ class CompuLabRuntime:
         self._db_path: Path | str = db_path if db_path is not None else DEFAULT_DB_PATH
         self._use_real_clock = use_real_clock
         self._demo_staff = demo_staff
-        self.store: PersistenceStore = store or open_store(
-            database_url, self._db_path, **(store_options or {})
-        )
+        self.store: PersistenceStore = store or open_store(database_url, self._db_path, **(store_options or {}))
         self.container: AppContainer = create_persistent_container(
             self.store,
             use_real_clock=self._use_real_clock,

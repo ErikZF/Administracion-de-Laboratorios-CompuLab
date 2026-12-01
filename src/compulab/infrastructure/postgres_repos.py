@@ -120,9 +120,7 @@ def _import_psycopg() -> Any:
     try:
         import psycopg
     except ImportError as exc:  # pragma: no cover - depends on the environment
-        raise RuntimeError(
-            "PostgreSQL support requires psycopg 3: pip install -r requirements.txt"
-        ) from exc
+        raise RuntimeError("PostgreSQL support requires psycopg 3: pip install -r requirements.txt") from exc
     return psycopg
 
 
@@ -232,9 +230,7 @@ class PostgresDatabase:
                     conn.close()
                 except Exception:  # noqa: BLE001 - best effort
                     pass
-            self._conn = self._psycopg.connect(
-                self._conninfo, autocommit=True, row_factory=self._row_factory
-            )
+            self._conn = self._psycopg.connect(self._conninfo, autocommit=True, row_factory=self._row_factory)
         return self._conn
 
     def run(self, operation: Callable[[Any], T]) -> T:
@@ -330,9 +326,7 @@ class PostgresDatabase:
         self.run(op)
 
     def load_students(self) -> tuple[StudentProfile, ...]:
-        rows = self.fetchall(
-            "SELECT student_id, full_name, email, active FROM students ORDER BY student_id"
-        )
+        rows = self.fetchall("SELECT student_id, full_name, email, active FROM students ORDER BY student_id")
         return tuple(
             StudentProfile(
                 student_id=row["student_id"],
@@ -355,9 +349,7 @@ class PostgresDatabase:
         self.run(op)
 
     def get_password_hash(self, user_id: str) -> str | None:
-        row = self.fetchone(
-            "SELECT password_hash FROM auth_credentials WHERE user_id = %s", (user_id,)
-        )
+        row = self.fetchone("SELECT password_hash FROM auth_credentials WHERE user_id = %s", (user_id,))
         return str(row["password_hash"]) if row is not None else None
 
 
@@ -386,9 +378,7 @@ class PostgresClock:
 
         def op(conn: Any) -> datetime:
             with conn.transaction():
-                row = conn.execute(
-                    "SELECT value FROM app_meta WHERE key = %s FOR UPDATE", (self._KEY,)
-                ).fetchone()
+                row = conn.execute("SELECT value FROM app_meta WHERE key = %s FOR UPDATE", (self._KEY,)).fetchone()
                 current = datetime.fromisoformat(row["value"]) if row else datetime.min
                 new_time = current + delta
                 conn.execute(
@@ -422,15 +412,11 @@ class PostgresCoordinatorRepository:
         )
 
     def get_by_id(self, coordinator_id: str) -> Coordinator | None:
-        row = self._db.fetchone(
-            "SELECT * FROM coordinators WHERE coordinator_id = %s", (coordinator_id,)
-        )
+        row = self._db.fetchone("SELECT * FROM coordinators WHERE coordinator_id = %s", (coordinator_id,))
         return self._from_row(row) if row else None
 
     def list_by_role(self, role: CoordinatorRole) -> list[Coordinator]:
-        rows = self._db.fetchall(
-            "SELECT * FROM coordinators WHERE role = %s ORDER BY coordinator_id", (role.value,)
-        )
+        rows = self._db.fetchall("SELECT * FROM coordinators WHERE role = %s ORDER BY coordinator_id", (role.value,))
         return [self._from_row(r) for r in rows]
 
     def save(self, coordinator: Coordinator) -> None:
@@ -608,15 +594,12 @@ class PostgresShiftRepository:
 
     def list_by_lab_and_date(self, lab_id: str, day_date: date) -> list[Shift]:
         rows = self._db.fetchall(
-            "SELECT * FROM shifts WHERE lab_id = %s AND day_date = %s "
-            "ORDER BY start_time, shift_id",
+            "SELECT * FROM shifts WHERE lab_id = %s AND day_date = %s ORDER BY start_time, shift_id",
             (lab_id, day_date),
         )
         return [self._from_row(r) for r in rows]
 
-    def list_by_assistant_and_week(
-        self, assistant_id: str, iso_year: int, iso_week: int
-    ) -> list[Shift]:
+    def list_by_assistant_and_week(self, assistant_id: str, iso_year: int, iso_week: int) -> list[Shift]:
         monday = date.fromisocalendar(iso_year, iso_week, 1)
         rows = self._db.fetchall(
             "SELECT * FROM shifts WHERE assistant_id = %s AND day_date BETWEEN %s AND %s "
@@ -627,8 +610,7 @@ class PostgresShiftRepository:
 
     def list_scheduled_ended_by(self, moment: datetime) -> list[Shift]:
         rows = self._db.fetchall(
-            "SELECT * FROM shifts WHERE status = %s AND day_date <= %s "
-            "ORDER BY day_date, end_time, shift_id",
+            "SELECT * FROM shifts WHERE status = %s AND day_date <= %s ORDER BY day_date, end_time, shift_id",
             (ShiftStatus.SCHEDULED.value, moment.date()),
         )
         shifts = [self._from_row(r) for r in rows]
@@ -697,9 +679,7 @@ class PostgresMachineRepository:
         return self._from_row(row) if row else None
 
     def list_by_lab(self, lab_id: str) -> list[Machine]:
-        rows = self._db.fetchall(
-            "SELECT * FROM machines WHERE lab_id = %s ORDER BY machine_id", (lab_id,)
-        )
+        rows = self._db.fetchall("SELECT * FROM machines WHERE lab_id = %s ORDER BY machine_id", (lab_id,))
         return [self._from_row(r) for r in rows]
 
     def save(self, machine: Machine) -> None:
@@ -734,23 +714,19 @@ class PostgresReservationRepository:
         )
 
     def get_by_id(self, reservation_id: str) -> Reservation | None:
-        row = self._db.fetchone(
-            "SELECT * FROM reservations WHERE reservation_id = %s", (reservation_id,)
-        )
+        row = self._db.fetchone("SELECT * FROM reservations WHERE reservation_id = %s", (reservation_id,))
         return self._from_row(row) if row else None
 
     def list_by_machine_and_date(self, machine_id: str, day_date: date) -> list[Reservation]:
         rows = self._db.fetchall(
-            "SELECT * FROM reservations WHERE machine_id = %s AND day_date = %s "
-            "ORDER BY start_time, reservation_id",
+            "SELECT * FROM reservations WHERE machine_id = %s AND day_date = %s ORDER BY start_time, reservation_id",
             (machine_id, day_date),
         )
         return [self._from_row(r) for r in rows]
 
     def list_by_student(self, student_id: str) -> list[Reservation]:
         rows = self._db.fetchall(
-            "SELECT * FROM reservations WHERE student_id = %s "
-            "ORDER BY day_date, start_time, reservation_id",
+            "SELECT * FROM reservations WHERE student_id = %s ORDER BY day_date, start_time, reservation_id",
             (student_id,),
         )
         return [self._from_row(r) for r in rows]
@@ -764,9 +740,7 @@ class PostgresReservationRepository:
         return [self._from_row(r) for r in rows]
 
     def list_all(self) -> list[Reservation]:
-        rows = self._db.fetchall(
-            "SELECT * FROM reservations ORDER BY day_date, start_time, reservation_id"
-        )
+        rows = self._db.fetchall("SELECT * FROM reservations ORDER BY day_date, start_time, reservation_id")
         return [self._from_row(r) for r in rows]
 
     def insert(self, reservation: Reservation) -> None:
@@ -830,17 +804,14 @@ class PostgresAttendanceRepository:
         )
 
     def get_by_id(self, record_id: str) -> AttendanceRecord | None:
-        row = self._db.fetchone(
-            "SELECT * FROM attendance_records WHERE record_id = %s", (record_id,)
-        )
+        row = self._db.fetchone("SELECT * FROM attendance_records WHERE record_id = %s", (record_id,))
         return self._from_row(row) if row else None
 
     def list_by_month(self, year: int, month: int) -> list[AttendanceRecord]:
         start = datetime(year, month, 1)
         end = datetime(year + 1, 1, 1) if month == 12 else datetime(year, month + 1, 1)
         rows = self._db.fetchall(
-            "SELECT * FROM attendance_records WHERE check_in >= %s AND check_in < %s "
-            "ORDER BY check_in, record_id",
+            "SELECT * FROM attendance_records WHERE check_in >= %s AND check_in < %s ORDER BY check_in, record_id",
             (start, end),
         )
         return [self._from_row(r) for r in rows]
@@ -904,8 +875,7 @@ class PostgresTariffPolicyRepository:
 
     def get_effective_for(self, target_date: date) -> TariffPolicy | None:
         row = self._db.fetchone(
-            "SELECT * FROM tariff_policies WHERE effective_from <= %s "
-            "ORDER BY effective_from DESC LIMIT 1",
+            "SELECT * FROM tariff_policies WHERE effective_from <= %s ORDER BY effective_from DESC LIMIT 1",
             (target_date,),
         )
         return self._from_row(row) if row else None
@@ -1062,9 +1032,7 @@ class PostgresNotificationAdapter:
 
     @property
     def sent(self) -> list[SentNotification]:
-        rows = self._db.fetchall(
-            "SELECT recipient_id, subject, body FROM notifications ORDER BY id"
-        )
+        rows = self._db.fetchall("SELECT recipient_id, subject, body FROM notifications ORDER BY id")
         return [
             SentNotification(
                 recipient_id=row["recipient_id"],
@@ -1076,8 +1044,7 @@ class PostgresNotificationAdapter:
 
     def list_for_recipient(self, recipient_id: str) -> list[SentNotification]:
         rows = self._db.fetchall(
-            "SELECT recipient_id, subject, body FROM notifications "
-            "WHERE recipient_id = %s ORDER BY id",
+            "SELECT recipient_id, subject, body FROM notifications WHERE recipient_id = %s ORDER BY id",
             (recipient_id,),
         )
         return [

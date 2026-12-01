@@ -155,10 +155,7 @@ class TimeSlot:
         return hash((self._day_date, self._start_time, self._end_time))
 
     def __repr__(self) -> str:
-        return (
-            f"TimeSlot(day_date={self._day_date!r}, "
-            f"start_time={self._start_time!r}, end_time={self._end_time!r})"
-        )
+        return f"TimeSlot(day_date={self._day_date!r}, start_time={self._start_time!r}, end_time={self._end_time!r})"
 
 
 class AvailabilityBlock:
@@ -250,9 +247,7 @@ class Money:
         if not isinstance(other, Money):
             raise InvariantViolationError("other must be a Money instance.")
         if self._currency != other._currency:
-            raise InvariantViolationError(
-                f"Cannot add different currencies: {self._currency} vs {other._currency}."
-            )
+            raise InvariantViolationError(f"Cannot add different currencies: {self._currency} vs {other._currency}.")
         return Money(self._amount + other._amount, self._currency)
 
     def multiply(self, factor: Decimal | int | str) -> "Money":

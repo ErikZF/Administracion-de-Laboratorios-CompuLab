@@ -43,6 +43,7 @@ def verify_auth_token(
         return None
     return {"role": data["role"], "persona_id": data["persona_id"]}
 
+
 # Standard demo password for seeded accounts (never exposed via /api/state).
 DEFAULT_DEMO_PASSWORD = "compulab123"
 
@@ -96,28 +97,19 @@ def authenticate_user(
     matched_id: str | None = None
     matched_name: str | None = None
 
-    coordinators = (
-        container.coordinator_repo.list_by_role(CoordinatorRole.SUPPORT_COORDINATOR)
-        + container.coordinator_repo.list_by_role(CoordinatorRole.LAB_COORDINATOR)
-    )
+    coordinators = container.coordinator_repo.list_by_role(
+        CoordinatorRole.SUPPORT_COORDINATOR
+    ) + container.coordinator_repo.list_by_role(CoordinatorRole.LAB_COORDINATOR)
     for coord in coordinators:
-        if coord.coordinator_id.lower() == query or (
-            coord.email and coord.email.lower() == query
-        ):
-            matched_role = (
-                "support"
-                if coord.role == CoordinatorRole.SUPPORT_COORDINATOR
-                else "coordinator"
-            )
+        if coord.coordinator_id.lower() == query or (coord.email and coord.email.lower() == query):
+            matched_role = "support" if coord.role == CoordinatorRole.SUPPORT_COORDINATOR else "coordinator"
             matched_id = coord.coordinator_id
             matched_name = coord.full_name
             break
 
     if matched_id is None:
         for assistant in container.assistant_repo.list_all():
-            if assistant.assistant_id.lower() == query or (
-                assistant.email and assistant.email.lower() == query
-            ):
+            if assistant.assistant_id.lower() == query or (assistant.email and assistant.email.lower() == query):
                 matched_role = "assistant"
                 matched_id = assistant.assistant_id
                 matched_name = assistant.full_name
@@ -125,9 +117,7 @@ def authenticate_user(
 
     if matched_id is None:
         for student in container.students:
-            if student.student_id.lower() == query or (
-                student.email and student.email.lower() == query
-            ):
+            if student.student_id.lower() == query or (student.email and student.email.lower() == query):
                 matched_role = "student"
                 matched_id = student.student_id
                 matched_name = student.full_name

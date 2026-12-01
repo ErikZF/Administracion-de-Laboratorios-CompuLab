@@ -157,10 +157,7 @@ class Settings:
             else DEFAULT_CORS_ORIGINS
         )
         frontend_raw = env.get("COMPULAB_FRONTEND_DIR", "").strip()
-        secret_key = (
-            env.get("COMPULAB_SECRET_KEY", "").strip()
-            or "compulab-dev-secret-change-in-prod"
-        )
+        secret_key = env.get("COMPULAB_SECRET_KEY", "").strip() or "compulab-dev-secret-change-in-prod"
         seed_enabled = _bool(env, "COMPULAB_SEED", True)
         return cls(
             env=app_env,
@@ -173,9 +170,7 @@ class Settings:
             secret_key=secret_key,
             cors_origins=cors_origins,
             log_level=_choice(env, "COMPULAB_LOG_LEVEL", LOG_LEVELS, "INFO"),
-            log_format=_choice(
-                env, "COMPULAB_LOG_FORMAT", LOG_FORMATS, "json" if app_env == "production" else "text"
-            ),
+            log_format=_choice(env, "COMPULAB_LOG_FORMAT", LOG_FORMATS, "json" if app_env == "production" else "text"),
             auto_migrate=_bool(env, "COMPULAB_AUTO_MIGRATE", True),
             db_connect_timeout=_int(env, "COMPULAB_DB_CONNECT_TIMEOUT", 5, minimum=1),
             db_statement_timeout_ms=_int(env, "COMPULAB_DB_STATEMENT_TIMEOUT_MS", 5000),

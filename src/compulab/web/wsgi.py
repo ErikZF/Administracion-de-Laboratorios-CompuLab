@@ -16,8 +16,6 @@ from compulab.web.logging_config import configure_logging
 
 settings = Settings.from_env()
 configure_logging(settings.log_level, settings.log_format)
-logging.getLogger("compulab.web").info(
-    "Starting CompuLab %s", __version__, extra={"config": settings.describe()}
-)
+logging.getLogger("compulab.web").info("Starting CompuLab %s", __version__, extra={"config": settings.describe()})
 
 app = create_app(settings=settings)

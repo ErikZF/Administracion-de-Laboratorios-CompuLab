@@ -89,7 +89,11 @@ class ReserveMachineUseCaseTests(unittest.TestCase):
         )
 
     def _save_shift(
-        self, shift_id: str, day: date, start: time, end: time,
+        self,
+        shift_id: str,
+        day: date,
+        start: time,
+        end: time,
         status: ShiftStatus = ShiftStatus.SCHEDULED,
     ) -> None:
         self.shift_repo.save(Shift(shift_id, "LAB-1", "AST-1", TimeSlot(day, start, end), status))

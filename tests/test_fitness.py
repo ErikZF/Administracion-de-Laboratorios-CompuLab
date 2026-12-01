@@ -77,10 +77,7 @@ class FitnessChecksTests(unittest.TestCase):
                 encoding="utf-8",
             )
             (root / "application" / "impure_app.py").write_text(
-                "from time import time as _t\n"
-                "import tempfile\n"
-                "def bad_app():\n"
-                "    return _t(), tempfile.mkstemp()\n",
+                "from time import time as _t\nimport tempfile\ndef bad_app():\n    return _t(), tempfile.mkstemp()\n",
                 encoding="utf-8",
             )
 

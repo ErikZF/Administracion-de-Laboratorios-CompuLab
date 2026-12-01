@@ -48,9 +48,7 @@ class Coordinator:
             cleaned_lab = _require_non_empty(assigned_lab_id or "", "assigned_lab_id")
         elif role == CoordinatorRole.SUPPORT_COORDINATOR:
             if assigned_lab_id is not None:
-                raise InvariantViolationError(
-                    "SUPPORT_COORDINATOR must have assigned_lab_id set to None."
-                )
+                raise InvariantViolationError("SUPPORT_COORDINATOR must have assigned_lab_id set to None.")
             cleaned_lab = None
         else:
             raise InvariantViolationError(f"Unsupported coordinator role: {role!r}")
@@ -87,9 +85,7 @@ class Coordinator:
         if self._role == CoordinatorRole.SUPPORT_COORDINATOR:
             return
         if self._assigned_lab_id != cleaned_lab:
-            raise AuthorizationError(
-                f"Coordinator {self._coordinator_id} cannot manage lab {cleaned_lab}."
-            )
+            raise AuthorizationError(f"Coordinator {self._coordinator_id} cannot manage lab {cleaned_lab}.")
 
 
 class Laboratory:
@@ -198,9 +194,7 @@ class Assistant:
     def assert_active(self) -> None:
         """Raise InactiveAssistantError if the assistant is not active."""
         if self._status != AssistantStatus.ACTIVE:
-            raise InactiveAssistantError(
-                f"Assistant {self._assistant_id} is not active (status={self._status.value})."
-            )
+            raise InactiveAssistantError(f"Assistant {self._assistant_id} is not active (status={self._status.value}).")
 
     def is_available_for(self, lab_id: str, slot: TimeSlot) -> bool:
         """Return True if any availability block covers the given lab and slot."""
@@ -311,9 +305,7 @@ class Shift:
     def mark_completed(self) -> None:
         """Mark a scheduled shift as completed."""
         if self._status != ShiftStatus.SCHEDULED:
-            raise InvariantViolationError(
-                f"Cannot complete shift {self._shift_id} from status {self._status.value}."
-            )
+            raise InvariantViolationError(f"Cannot complete shift {self._shift_id} from status {self._status.value}.")
         self._status = ShiftStatus.COMPLETED
 
 
@@ -356,24 +348,18 @@ class Machine:
     def assert_in_service(self) -> None:
         """Raise MachineUnavailableError if the machine is out of service."""
         if self._status != MachineStatus.IN_SERVICE:
-            raise MachineUnavailableError(
-                f"Machine {self._machine_id} ({self._code}) is {self._status.value}."
-            )
+            raise MachineUnavailableError(f"Machine {self._machine_id} ({self._code}) is {self._status.value}.")
 
     def mark_out_of_service(self) -> None:
         """Take machine out of service."""
         if self._status == MachineStatus.OUT_OF_SERVICE:
-            raise StateConflictError(
-                f"Machine {self._machine_id} is already OUT_OF_SERVICE."
-            )
+            raise StateConflictError(f"Machine {self._machine_id} is already OUT_OF_SERVICE.")
         self._status = MachineStatus.OUT_OF_SERVICE
 
     def mark_repaired(self) -> None:
         """Return machine to service."""
         if self._status == MachineStatus.IN_SERVICE:
-            raise StateConflictError(
-                f"Machine {self._machine_id} is already IN_SERVICE."
-            )
+            raise StateConflictError(f"Machine {self._machine_id} is already IN_SERVICE.")
         self._status = MachineStatus.IN_SERVICE
 
 
@@ -468,30 +454,24 @@ class Reservation:
         earliest = self._slot.start_datetime() - timedelta(minutes=self.EARLY_CHECKIN_MINUTES)
         if now < earliest:
             raise StateConflictError(
-                f"Cannot check in reservation {self._reservation_id} before "
-                f"{earliest.strftime('%Y-%m-%d %H:%M')}."
+                f"Cannot check in reservation {self._reservation_id} before {earliest.strftime('%Y-%m-%d %H:%M')}."
             )
         if self.is_no_show(now):
-            raise InvariantViolationError(
-                f"Reservation {self._reservation_id} has exceeded the no-show grace period."
-            )
+            raise InvariantViolationError(f"Reservation {self._reservation_id} has exceeded the no-show grace period.")
         self._status = ReservationStatus.CHECKED_IN
 
     def is_no_show(self, now: datetime) -> bool:
         """Return True when active and current time is past start + 15 minutes."""
         if not isinstance(now, datetime):
             raise InvariantViolationError("now must be a datetime.")
-        return (
-            self._status == ReservationStatus.ACTIVE
-            and now > self._slot.start_datetime() + timedelta(minutes=self.NO_SHOW_GRACE_MINUTES)
+        return self._status == ReservationStatus.ACTIVE and now > self._slot.start_datetime() + timedelta(
+            minutes=self.NO_SHOW_GRACE_MINUTES
         )
 
     def release_no_show(self, now: datetime) -> None:
         """Release an active reservation whose no-show grace period has elapsed."""
         if not self.is_no_show(now):
-            raise InvariantViolationError(
-                f"Reservation {self._reservation_id} is not eligible for no-show release."
-            )
+            raise InvariantViolationError(f"Reservation {self._reservation_id} is not eligible for no-show release.")
         self._status = ReservationStatus.RELEASED_NO_SHOW
 
     def cancel_by_system(self) -> None:
@@ -585,9 +565,7 @@ class AttendanceRecord:
     def close_attendance(self, check_out: datetime) -> None:
         """Close an open attendance record with a check_out timestamp."""
         if self._check_out is not None:
-            raise InvariantViolationError(
-                f"AttendanceRecord {self._record_id} is already closed."
-            )
+            raise InvariantViolationError(f"AttendanceRecord {self._record_id} is already closed.")
         if not isinstance(check_out, datetime):
             raise InvariantViolationError("check_out must be a valid datetime.")
         if check_out <= self._check_in:
@@ -597,9 +575,7 @@ class AttendanceRecord:
     def worked_hours(self) -> Decimal:
         """Return actual worked hours once closed."""
         if self._check_out is None:
-            raise InvariantViolationError(
-                f"AttendanceRecord {self._record_id} is still open."
-            )
+            raise InvariantViolationError(f"AttendanceRecord {self._record_id} is still open.")
         delta_seconds = int((self._check_out - self._check_in).total_seconds())
         return Decimal(delta_seconds) / Decimal(3600)
 
@@ -612,9 +588,7 @@ class AttendanceRecord:
         """
         if shift is not None:
             if not isinstance(shift, Shift) or shift.shift_id != self._shift_id:
-                raise InvariantViolationError(
-                    f"AttendanceRecord {self._record_id} belongs to shift {self._shift_id}."
-                )
+                raise InvariantViolationError(f"AttendanceRecord {self._record_id} belongs to shift {self._shift_id}.")
             return shift.qualifies_for_surcharge()
         return self._check_in.time() >= time(18, 0) or self._check_in.weekday() >= 5
 
@@ -746,9 +720,7 @@ class MonthlyClosure:
         cleaned_closed_by = _require_non_empty(closed_by, "closed_by")
         if not isinstance(tariff_policy, TariffPolicy):
             raise InvariantViolationError("tariff_policy must be a TariffPolicy.")
-        if not isinstance(lines, tuple) or not all(
-            isinstance(line, MonthlyPayrollLine) for line in lines
-        ):
+        if not isinstance(lines, tuple) or not all(isinstance(line, MonthlyPayrollLine) for line in lines):
             raise InvariantViolationError("lines must be a tuple of MonthlyPayrollLine.")
         if not isinstance(total_payout, Money):
             raise InvariantViolationError("total_payout must be a Money instance.")
@@ -762,9 +734,7 @@ class MonthlyClosure:
         expected_excess_hours = Decimal("0")
         for line in lines:
             if line.assistant_id in seen_assistants:
-                raise InvariantViolationError(
-                    f"Duplicate assistant_id '{line.assistant_id}' in MonthlyClosure lines."
-                )
+                raise InvariantViolationError(f"Duplicate assistant_id '{line.assistant_id}' in MonthlyClosure lines.")
             seen_assistants.add(line.assistant_id)
             if line.total_pay.currency != total_payout.currency:
                 raise InvariantViolationError(

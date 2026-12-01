@@ -45,17 +45,11 @@ class CloseMonthUseCaseTests(unittest.TestCase):
         self.notifier = SpyNotificationAdapter()
         self.clock = FakeClock(datetime(2026, 11, 1, 9, 0))
 
-        self.support_coord = Coordinator(
-            "COORD-SUP", "Sofia Salas", CoordinatorRole.SUPPORT_COORDINATOR, None
-        )
+        self.support_coord = Coordinator("COORD-SUP", "Sofia Salas", CoordinatorRole.SUPPORT_COORDINATOR, None)
         self.coord_repo.save(self.support_coord)
 
-        self.assistant_a = Assistant(
-            "AST-A", "20230010", "Elena Mora", AssistantCategory.CATEGORY_A, Decimal("10")
-        )
-        self.assistant_b = Assistant(
-            "AST-B", "20230011", "Carlos Ruiz", AssistantCategory.CATEGORY_B, Decimal("10")
-        )
+        self.assistant_a = Assistant("AST-A", "20230010", "Elena Mora", AssistantCategory.CATEGORY_A, Decimal("10"))
+        self.assistant_b = Assistant("AST-B", "20230011", "Carlos Ruiz", AssistantCategory.CATEGORY_B, Decimal("10"))
         self.assistant_repo.save(self.assistant_a)
         self.assistant_repo.save(self.assistant_b)
 
@@ -102,9 +96,7 @@ class CloseMonthUseCaseTests(unittest.TestCase):
                 ShiftStatus.COMPLETED if check_out else ShiftStatus.SCHEDULED,
             )
         )
-        self.attendance_repo.save(
-            AttendanceRecord(record_id, shift_id, assistant_id, "LAB-1", check_in, check_out)
-        )
+        self.attendance_repo.save(AttendanceRecord(record_id, shift_id, assistant_id, "LAB-1", check_in, check_out))
 
     def test_cu12_pos1_closes_month_using_actual_attendance_not_scheduled_hours(self) -> None:
         # Scheduled shift was 6h (08:00-14:00), but actual attendance was only 3h (08:00-11:00)
@@ -157,15 +149,23 @@ class CloseMonthUseCaseTests(unittest.TestCase):
     def test_cu12_pos2b_surcharge_follows_shift_start_not_check_in(self) -> None:
         # 18:00 shift, assistant checks in early at 17:45 -> all 3.25 worked hours with surcharge
         self._attend(
-            "AR-EARLY", "SH-EVE", "AST-A",
-            datetime(2026, 10, 5, 17, 45), datetime(2026, 10, 5, 21, 0),
-            shift_start=time(18, 0), shift_end=time(21, 0),
+            "AR-EARLY",
+            "SH-EVE",
+            "AST-A",
+            datetime(2026, 10, 5, 17, 45),
+            datetime(2026, 10, 5, 21, 0),
+            shift_start=time(18, 0),
+            shift_end=time(21, 0),
         )
         # 17:00 shift, assistant checks in late at 18:15 -> 0.75 worked hours at base rate
         self._attend(
-            "AR-LATE", "SH-AFT", "AST-A",
-            datetime(2026, 10, 6, 18, 15), datetime(2026, 10, 6, 19, 0),
-            shift_start=time(17, 0), shift_end=time(19, 0),
+            "AR-LATE",
+            "SH-AFT",
+            "AST-A",
+            datetime(2026, 10, 6, 18, 15),
+            datetime(2026, 10, 6, 19, 0),
+            shift_start=time(17, 0),
+            shift_end=time(19, 0),
         )
 
         line = self.use_case.execute(CloseMonthCommand(2026, 10, "COORD-SUP")).closure.lines[0]
@@ -190,9 +190,7 @@ class CloseMonthUseCaseTests(unittest.TestCase):
 
         sup_msgs = self.notifier.for_recipient("COORD-SUP")
         self.assertEqual(len(sup_msgs), 2)
-        self.assertTrue(
-            any(m.subject == "Horas sobre el tope sin pagar (2026-10)" for m in sup_msgs)
-        )
+        self.assertTrue(any(m.subject == "Horas sobre el tope sin pagar (2026-10)" for m in sup_msgs))
         self.assertTrue(any("Carlos Ruiz (AST-B): 2 h" in m.body for m in sup_msgs))
         self.assertTrue(any(m.subject == "Mes cerrado (2026-10)" for m in sup_msgs))
         self.assertTrue(any("con 1 asistente(s)" in m.body for m in sup_msgs))
@@ -219,9 +217,7 @@ class CloseMonthUseCaseTests(unittest.TestCase):
         self.assertEqual(dec_line.unpaid_excess_hours, Decimal("4"))
         self.assertEqual(dec_line.total_pay, Money("20000.00", "CRC"))
         self.assertEqual(dec.total_excess_hours, Decimal("4"))
-        self.assertTrue(
-            any("(AST-B): 4 h" in m.body for m in self.notifier.for_recipient("COORD-SUP"))
-        )
+        self.assertTrue(any("(AST-B): 4 h" in m.body for m in self.notifier.for_recipient("COORD-SUP")))
 
     def test_cu12_pos3c_weekly_cap_spans_year_boundary_when_closing_january(self) -> None:
         # ISO week 2026-W53 runs Mon 2026-12-28 .. Sun 2027-01-03
@@ -279,9 +275,7 @@ class CloseMonthUseCaseTests(unittest.TestCase):
         self.assertEqual(rows[3][10], "2026-10")
 
     def test_becas_csv_neutralizes_formula_injection(self) -> None:
-        evil = Assistant(
-            "AST-EVIL", "=20230099", "+CMD|'/C calc'!A0", AssistantCategory.CATEGORY_A, Decimal("10")
-        )
+        evil = Assistant("AST-EVIL", "=20230099", "+CMD|'/C calc'!A0", AssistantCategory.CATEGORY_A, Decimal("10"))
         self.assistant_repo.save(evil)
         self._attend("AR-E", "SH-E", "AST-EVIL", datetime(2026, 10, 5, 8, 0), datetime(2026, 10, 5, 10, 0))
 
@@ -331,8 +325,13 @@ class CloseMonthUseCaseTests(unittest.TestCase):
 
     def test_cu12_ext4_rejects_closing_when_open_attendance_record_exists(self) -> None:
         self._attend(
-            "AR-OPEN", "SH-OPEN", "AST-A", datetime(2026, 10, 15, 14, 0), None,
-            shift_start=time(14, 0), shift_end=time(18, 0),
+            "AR-OPEN",
+            "SH-OPEN",
+            "AST-A",
+            datetime(2026, 10, 15, 14, 0),
+            None,
+            shift_start=time(14, 0),
+            shift_end=time(18, 0),
         )
 
         with self.assertRaises(MonthClosureError):
@@ -343,8 +342,13 @@ class CloseMonthUseCaseTests(unittest.TestCase):
         # ISO week 49 runs Mon 2026-11-30 .. Sun 2026-12-06; open record on Nov 30 blocks closing Dec.
         self.clock.set_time(datetime(2027, 1, 1, 9, 0))
         self._attend(
-            "AR-OPEN-NOV30", "SH-OPEN-NOV30", "AST-B", datetime(2026, 11, 30, 8, 0), None,
-            shift_start=time(8, 0), shift_end=time(12, 0),
+            "AR-OPEN-NOV30",
+            "SH-OPEN-NOV30",
+            "AST-B",
+            datetime(2026, 11, 30, 8, 0),
+            None,
+            shift_start=time(8, 0),
+            shift_end=time(12, 0),
         )
         self._attend("AR-DEC01", "SH-DEC01", "AST-B", datetime(2026, 12, 1, 8, 0), datetime(2026, 12, 1, 12, 0))
 
@@ -373,9 +377,7 @@ class CloseMonthUseCaseTests(unittest.TestCase):
     def test_cu12_ext6_rejects_closing_by_non_support_coordinator(self) -> None:
         # Precondition: only the support coordinator closes the month; a lab
         # coordinator (even with closable attendance) is rejected before anything changes.
-        self.coord_repo.save(
-            Coordinator("COORD-LAB1", "Laura Rojas", CoordinatorRole.LAB_COORDINATOR, "LAB-1")
-        )
+        self.coord_repo.save(Coordinator("COORD-LAB1", "Laura Rojas", CoordinatorRole.LAB_COORDINATOR, "LAB-1"))
         self._attend("AR-1", "SH-1", "AST-A", datetime(2026, 10, 5, 8, 0), datetime(2026, 10, 5, 12, 0))
 
         with self.assertRaises(AuthorizationError):

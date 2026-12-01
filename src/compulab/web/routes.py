@@ -114,9 +114,7 @@ def _optional_auth() -> tuple[tuple[str, str] | None, tuple[Response, int] | Non
     return (claims["role"], claims["persona_id"]), None
 
 
-def _check_impersonation(
-    supplied: str, persona_id: str, field_name: str
-) -> tuple[Response, int] | None:
+def _check_impersonation(supplied: str, persona_id: str, field_name: str) -> tuple[Response, int] | None:
     """Reject requests whose body tries to act as a different persona than the token owner."""
     if supplied and supplied != persona_id:
         return _json_error(
@@ -277,9 +275,7 @@ def assign_shift() -> tuple[Response, int]:
             else next_shift_id(c, c.clock.now().date())
         )
         if c.shift_repo.get_by_id(shift_id) is not None:
-            return _json_error(
-                int(HTTPStatus.CONFLICT), f"Shift {shift_id} already exists.", "INVARIANT_VIOLATION"
-            )
+            return _json_error(int(HTTPStatus.CONFLICT), f"Shift {shift_id} already exists.", "INVARIANT_VIOLATION")
         cmd = AssignShiftCommand(
             shift_id=shift_id,
             coordinator_id=coordinator_id,
@@ -336,9 +332,7 @@ def create_reservation() -> tuple[Response, int]:
             ensure_real_schedules(c, day_date, days=1)
         raw_res_id = body.get("reservation_id")
         reservation_id = (
-            str(raw_res_id).strip()
-            if isinstance(raw_res_id, str) and raw_res_id.strip()
-            else next_reservation_id(c)
+            str(raw_res_id).strip() if isinstance(raw_res_id, str) and raw_res_id.strip() else next_reservation_id(c)
         )
         if c.reservation_repo.get_by_id(reservation_id) is not None:
             return _json_error(

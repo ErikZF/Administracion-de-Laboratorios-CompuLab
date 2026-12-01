@@ -63,9 +63,7 @@ FORBIDDEN_IO_MODULES = frozenset(
 
 FORBIDDEN_DATETIME_METHODS = frozenset({"now", "utcnow", "today"})
 FORBIDDEN_DATE_METHODS = frozenset({"today"})
-FORBIDDEN_TIME_FUNCTIONS = frozenset(
-    {"time", "monotonic", "perf_counter", "process_time", "thread_time"}
-)
+FORBIDDEN_TIME_FUNCTIONS = frozenset({"time", "monotonic", "perf_counter", "process_time", "thread_time"})
 
 FORBIDDEN_CLOCK_CALLS = frozenset(
     {
@@ -95,9 +93,7 @@ def _iter_python_files(directory: Path) -> list[Path]:
     return sorted(p for p in directory.rglob("*.py") if p.is_file())
 
 
-def _resolve_import_targets(
-    py_file: Path, compulab_root: Path, node: ast.Import | ast.ImportFrom
-) -> list[str]:
+def _resolve_import_targets(py_file: Path, compulab_root: Path, node: ast.Import | ast.ImportFrom) -> list[str]:
     """Resolve imported module dotted names relative to compulab package."""
     if isinstance(node, ast.Import):
         return [alias.name for alias in node.names]
@@ -155,11 +151,7 @@ def check_layer_dependencies(compulab_root: Path) -> list[str]:
                             "(outside domain/pure-stdlib whitelist)."
                         )
             elif isinstance(node, ast.Call):
-                violations.extend(
-                    _check_dynamic_import_call(
-                        py_file, "domain", node, module_aliases, symbol_aliases
-                    )
-                )
+                violations.extend(_check_dynamic_import_call(py_file, "domain", node, module_aliases, symbol_aliases))
 
     # 2. Application: forbid infrastructure, web, fitness, third-party web/db frameworks, dynamic imports
     app_forbidden_layers = ("infrastructure", "web", "fitness")
@@ -171,18 +163,12 @@ def check_layer_dependencies(compulab_root: Path) -> list[str]:
                 for target in _resolve_import_targets(py_file, compulab_root, node):
                     parts = target.split(".")
                     if len(parts) >= 2 and parts[0] == "compulab" and parts[1] in app_forbidden_layers:
-                        violations.append(
-                            f"FF-01 {py_file}:{node.lineno}: 'application' cannot import '{target}'."
-                        )
+                        violations.append(f"FF-01 {py_file}:{node.lineno}: 'application' cannot import '{target}'.")
                     elif parts[0] in app_forbidden_layers or parts[0] in FORBIDDEN_APPLICATION_MODULES:
-                        violations.append(
-                            f"FF-01 {py_file}:{node.lineno}: 'application' cannot import '{target}'."
-                        )
+                        violations.append(f"FF-01 {py_file}:{node.lineno}: 'application' cannot import '{target}'.")
             elif isinstance(node, ast.Call):
                 violations.extend(
-                    _check_dynamic_import_call(
-                        py_file, "application", node, module_aliases, symbol_aliases
-                    )
+                    _check_dynamic_import_call(py_file, "application", node, module_aliases, symbol_aliases)
                 )
 
     # 3. Infrastructure: forbid web
@@ -194,9 +180,7 @@ def check_layer_dependencies(compulab_root: Path) -> list[str]:
             for target in _resolve_import_targets(py_file, compulab_root, node):
                 parts = target.split(".")
                 if (len(parts) >= 2 and parts[0] == "compulab" and parts[1] == "web") or parts[0] == "web":
-                    violations.append(
-                        f"FF-01 {py_file}:{node.lineno}: 'infrastructure' cannot import '{target}'."
-                    )
+                    violations.append(f"FF-01 {py_file}:{node.lineno}: 'infrastructure' cannot import '{target}'.")
 
     return violations
 
@@ -226,8 +210,7 @@ def _check_dynamic_import_call(
         resolved = module_aliases.get(owner, owner) if owner is not None else None
         if resolved == "importlib":
             violations.append(
-                f"FF-01 {py_file}:{node.lineno}: forbidden dynamic import "
-                f"'importlib.import_module(...)' in '{layer}'."
+                f"FF-01 {py_file}:{node.lineno}: forbidden dynamic import 'importlib.import_module(...)' in '{layer}'."
             )
     return violations
 
@@ -366,9 +349,7 @@ def check_domain_encapsulation(compulab_root: Path) -> list[str]:
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "setattr":
-                violations.append(
-                    f"FF-03 {py_file}:{node.lineno}: forbidden 'setattr(...)' call in domain."
-                )
+                violations.append(f"FF-03 {py_file}:{node.lineno}: forbidden 'setattr(...)' call in domain.")
             if not isinstance(node, ast.ClassDef):
                 continue
             if _is_enum_class(node):
@@ -423,6 +404,4 @@ def run_all_fitness_checks(compulab_root: Path) -> None:
     violations.extend(check_web_uses_use_cases(compulab_root))
 
     if violations:
-        raise FitnessViolationError(
-            "Architectural fitness violations detected:\n" + "\n".join(violations)
-        )
+        raise FitnessViolationError("Architectural fitness violations detected:\n" + "\n".join(violations))

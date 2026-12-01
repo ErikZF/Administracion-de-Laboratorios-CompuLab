@@ -88,9 +88,7 @@ class UseCasesTests(unittest.TestCase):
         closure_repo = InMemoryMonthlyClosureRepository()
         notifier = SpyNotificationAdapter()
         exporter = CsvBecasFileExporter()
-        directory = FakeIdentityDirectory(
-            [StudentProfile("STU-100", "Maria Perez", "mperez@uni.ac.cr", active=True)]
-        )
+        directory = FakeIdentityDirectory([StudentProfile("STU-100", "Maria Perez", "mperez@uni.ac.cr", active=True)])
         clock = FakeClock(datetime(2026, 10, 5, 7, 30))
 
         lab_coord = Coordinator("C-LAB1", "Jorge", CoordinatorRole.LAB_COORDINATOR, "LAB-1")
@@ -162,9 +160,7 @@ class UseCasesTests(unittest.TestCase):
 
         # 3. Release no-show after 16 minutes
         clock.set_time(datetime(2026, 10, 5, 8, 16))
-        release_uc = ReleaseNoShowReservationsUseCase(
-            reservation_repo, clock, notification_port=notifier
-        )
+        release_uc = ReleaseNoShowReservationsUseCase(reservation_repo, clock, notification_port=notifier)
         rel_out = release_uc.execute()
         self.assertEqual(rel_out.released_count, 1)
         self.assertEqual(rel_out.released_reservation_ids, ("RES-1",))
@@ -267,9 +263,7 @@ class ChangeMachineStatusUseCaseTests(unittest.TestCase):
         self.shift_repo.save(Shift("SH-1", "LAB-1", "A-DUTY", TimeSlot(self.MONDAY, time(8, 0), time(12, 0))))
         self.shift_repo.save(Shift("SH-2", "LAB-2", "A-OTHER", TimeSlot(self.MONDAY, time(8, 0), time(12, 0))))
         self.shift_repo.save(Shift("SH-3", "LAB-1", "A-OPEN", TimeSlot(self.MONDAY, time(14, 0), time(16, 0))))
-        self.attendance_repo.save(
-            AttendanceRecord("AR-1", "SH-3", "A-OPEN", "LAB-1", datetime(2026, 10, 5, 8, 50))
-        )
+        self.attendance_repo.save(AttendanceRecord("AR-1", "SH-3", "A-OPEN", "LAB-1", datetime(2026, 10, 5, 8, 50)))
 
         self.use_case = ChangeMachineStatusUseCase(
             machine_repo=self.machine_repo,
@@ -285,7 +279,11 @@ class ChangeMachineStatusUseCaseTests(unittest.TestCase):
 
     def _reservation(self, res_id: str, machine_id: str, student: str, start: time, end: time) -> Reservation:
         reservation = Reservation(
-            res_id, "LAB-1", machine_id, student, TimeSlot(self.MONDAY, start, end),
+            res_id,
+            "LAB-1",
+            machine_id,
+            student,
+            TimeSlot(self.MONDAY, start, end),
             created_at=datetime(2026, 10, 4, 10, 0),
         )
         self.reservation_repo.save(reservation)
@@ -307,7 +305,9 @@ class ChangeMachineStatusUseCaseTests(unittest.TestCase):
         self.assertEqual(result.machine.status, MachineStatus.OUT_OF_SERVICE)
         self.assertEqual(self.machine_repo.get_by_id("M-1").status, MachineStatus.OUT_OF_SERVICE)
         self.assertEqual(result.cancelled_reservation_ids, ("RES-PENDING",))
-        self.assertEqual(self.reservation_repo.get_by_id(pending.reservation_id).status, ReservationStatus.CANCELLED_BY_SYSTEM)
+        self.assertEqual(
+            self.reservation_repo.get_by_id(pending.reservation_id).status, ReservationStatus.CANCELLED_BY_SYSTEM
+        )
         self.assertEqual(self.reservation_repo.get_by_id(in_use.reservation_id).status, ReservationStatus.CHECKED_IN)
         self.assertEqual(self.reservation_repo.get_by_id(over.reservation_id).status, ReservationStatus.ACTIVE)
         self.assertEqual(self.reservation_repo.get_by_id(other_machine.reservation_id).status, ReservationStatus.ACTIVE)
@@ -586,7 +586,10 @@ class ManageReservationUseCaseTests(unittest.TestCase):
 
     def _add_reservation(self, res_id: str = "RES-1", student_id: str = "STU-1") -> Reservation:
         res = Reservation(
-            res_id, "LAB-1", "M-1", student_id,
+            res_id,
+            "LAB-1",
+            "M-1",
+            student_id,
             TimeSlot(self.MONDAY, time(10, 0), time(12, 0)),
             created_at=datetime(2026, 10, 4, 10, 0),
         )

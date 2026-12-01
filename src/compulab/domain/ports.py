@@ -109,9 +109,7 @@ class ShiftRepository(Protocol):
 
     def list_by_lab_and_date(self, lab_id: str, day_date: date) -> list[Shift]: ...
 
-    def list_by_assistant_and_week(
-        self, assistant_id: str, iso_year: int, iso_week: int
-    ) -> list[Shift]: ...
+    def list_by_assistant_and_week(self, assistant_id: str, iso_year: int, iso_week: int) -> list[Shift]: ...
 
     def list_scheduled_ended_by(self, moment: datetime) -> list[Shift]:
         """SCHEDULED shifts whose end is at or before ``moment`` (oldest first)."""

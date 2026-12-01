@@ -119,34 +119,25 @@ class MachineReservationDomainService:
             raise InvariantViolationError("Cannot create a reservation in the past.")
 
         if machine.lab_id != lab.lab_id:
-            raise InvariantViolationError(
-                f"Machine {machine.machine_id} does not belong to lab {lab.lab_id}."
-            )
+            raise InvariantViolationError(f"Machine {machine.machine_id} does not belong to lab {lab.lab_id}.")
         machine.assert_in_service()
 
         if not self._is_lab_open_during(lab.lab_id, slot, lab_shifts_on_day):
-            raise LabClosedError(
-                f"Lab {lab.lab_id} does not have scheduled shifts covering {slot}."
-            )
+            raise LabClosedError(f"Lab {lab.lab_id} does not have scheduled shifts covering {slot}.")
 
         for existing in machine_reservations_on_day:
             if existing.is_occupying() and existing.slot.overlaps_with(slot):
-                raise OverlapError(
-                    f"Machine {machine.machine_id} is already reserved during {slot}."
-                )
+                raise OverlapError(f"Machine {machine.machine_id} is already reserved during {slot}.")
 
         if any(existing.is_occupying() for existing in student_reservations):
-            raise ReservationLimitError(
-                f"Student {student_id} already has an active or checked-in reservation."
-            )
+            raise ReservationLimitError(f"Student {student_id} already has an active or checked-in reservation.")
 
         target_week = slot.iso_week()
         weekly_hours = sum(
             (
                 existing.slot.duration_hours()
                 for existing in student_reservations
-                if existing.counts_toward_weekly_limit()
-                and existing.slot.iso_week() == target_week
+                if existing.counts_toward_weekly_limit() and existing.slot.iso_week() == target_week
             ),
             Decimal("0"),
         )
@@ -181,13 +172,7 @@ def is_slot_covered(
     """Return True if the lab's shifts in ``statuses`` cover the whole slot with no gaps."""
     covered_until = slot.start_time
     for shift in sorted(
-        (
-            s
-            for s in shifts
-            if s.status in statuses
-            and s.lab_id == lab_id
-            and s.slot.day_date == slot.day_date
-        ),
+        (s for s in shifts if s.status in statuses and s.lab_id == lab_id and s.slot.day_date == slot.day_date),
         key=lambda s: s.slot.start_time,
     ):
         if shift.slot.start_time > covered_until:
@@ -219,9 +204,7 @@ class PayrollConsolidationDomainService:
         only for legacy callers and falls back to the check-in time.
         """
         month_records = [
-            record
-            for record in attendance_records
-            if record.check_in.year == year and record.check_in.month == month
+            record for record in attendance_records if record.check_in.year == year and record.check_in.month == month
         ]
 
         open_records = [record.record_id for record in month_records if not record.is_closed()]
@@ -232,8 +215,8 @@ class PayrollConsolidationDomainService:
 
         assistants_by_id = {assistant.assistant_id: assistant for assistant in assistants}
 
-        grouped_by_assistant_week: dict[str, dict[tuple[int, int], list[AttendanceRecord]]] = (
-            defaultdict(lambda: defaultdict(list))
+        grouped_by_assistant_week: dict[str, dict[tuple[int, int], list[AttendanceRecord]]] = defaultdict(
+            lambda: defaultdict(list)
         )
         for record in month_records:
             if record.assistant_id not in assistants_by_id:
@@ -241,9 +224,7 @@ class PayrollConsolidationDomainService:
                     f"Missing assistant {record.assistant_id} for attendance record {record.record_id}."
                 )
             if shifts_by_id is not None and record.shift_id not in shifts_by_id:
-                raise MonthClosureError(
-                    f"Missing shift {record.shift_id} for attendance record {record.record_id}."
-                )
+                raise MonthClosureError(f"Missing shift {record.shift_id} for attendance record {record.record_id}.")
             grouped_by_assistant_week[record.assistant_id][record.iso_week()].append(record)
 
         prior_hours = self._prior_week_hours(year, month, prior_week_records, grouped_by_assistant_week)
@@ -282,12 +263,8 @@ class PayrollConsolidationDomainService:
 
             base_rate = tariff_policy.rate_for(assistant.category)
             surcharge_rate = tariff_policy.surcharge_rate_for(assistant.category)
-            regular_pay = tariff_policy.calculate_pay(
-                regular_hours, assistant.category, is_surcharge=False
-            )
-            surcharge_pay = tariff_policy.calculate_pay(
-                surcharge_hours, assistant.category, is_surcharge=True
-            )
+            regular_pay = tariff_policy.calculate_pay(regular_hours, assistant.category, is_surcharge=False)
+            surcharge_pay = tariff_policy.calculate_pay(surcharge_hours, assistant.category, is_surcharge=True)
             line_total_pay = regular_pay.add(surcharge_pay)
 
             lines.append(

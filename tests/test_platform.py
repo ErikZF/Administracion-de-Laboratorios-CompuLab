@@ -79,7 +79,7 @@ class SettingsTests(unittest.TestCase):
         self.assertTrue(settings.seed)
         self.assertTrue(settings.use_real_clock)
         self.assertTrue(settings.demo_endpoints)
-        self.assertFalse(settings.demo_staff)
+        self.assertTrue(settings.demo_staff)
         self.assertEqual(settings.log_format, "text")
         self.assertIn("http://localhost:5173", settings.cors_origins)
 
@@ -198,7 +198,7 @@ class ProductionModeTests(unittest.TestCase):
             dist = Path(tmp)
             (dist / "index.html").write_text(
                 "<html><head><script>window.theme='light';</script>"
-                "<script type=\"module\" src=\"/assets/app.js\"></script></head></html>",
+                '<script type="module" src="/assets/app.js"></script></head></html>',
                 encoding="utf-8",
             )
             settings = Settings(
@@ -228,9 +228,7 @@ class ProductionModeTests(unittest.TestCase):
                 self.assertIn("font-src 'self';", csp)
 
             allowed = client.get("/api/health", headers={"Origin": "https://compulab.tec.ac.cr"})
-            self.assertEqual(
-                allowed.headers.get("Access-Control-Allow-Origin"), "https://compulab.tec.ac.cr"
-            )
+            self.assertEqual(allowed.headers.get("Access-Control-Allow-Origin"), "https://compulab.tec.ac.cr")
             vite = client.get("/api/health", headers={"Origin": "http://localhost:5173"})
             self.assertIsNone(vite.headers.get("Access-Control-Allow-Origin"))
 
@@ -285,9 +283,7 @@ class SqliteStoreIntegrityTests(unittest.TestCase):
         self.addCleanup(store.close)
 
         store.lab_repo.save(Laboratory("LAB-1", "Lab 1", "Cartago", 10))
-        store.assistant_repo.save(
-            Assistant("A-1", "2024001", "Ana", AssistantCategory.CATEGORY_A, Decimal("12"))
-        )
+        store.assistant_repo.save(Assistant("A-1", "2024001", "Ana", AssistantCategory.CATEGORY_A, Decimal("12")))
         store.machine_repo.save(Machine("M-1", "LAB-1", "PC01"))
 
         # Strict insert rejects duplicate PKs and enforces FKs

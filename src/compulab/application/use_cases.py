@@ -85,10 +85,7 @@ def _insert_or_save(repo: object, entity: object) -> None:
 
 def _describe_slot(slot: TimeSlot) -> str:
     """Human-readable slot for notification texts, e.g. '2026-11-01, de 08:00 a 12:00'."""
-    return (
-        f"{slot.day_date.isoformat()}, de {slot.start_time.strftime('%H:%M')} "
-        f"a {slot.end_time.strftime('%H:%M')}"
-    )
+    return f"{slot.day_date.isoformat()}, de {slot.start_time.strftime('%H:%M')} a {slot.end_time.strftime('%H:%M')}"
 
 
 def _format_hours(hours: Decimal) -> str:
@@ -166,10 +163,7 @@ class AssignShiftUseCase:
             self._notification_port.notify(
                 recipient_id=assistant.assistant_id,
                 subject="Nuevo turno asignado",
-                body=(
-                    f"Se le asignó el turno {shift.shift_id} en {lab.name} el "
-                    f"{_describe_slot(slot)}."
-                ),
+                body=(f"Se le asignó el turno {shift.shift_id} en {lab.name} el {_describe_slot(slot)}."),
             )
 
         return AssignShiftResult(shift=shift)
@@ -203,9 +197,7 @@ class ReserveMachineUseCase:
         if self._identity_directory is not None:
             profile = self._identity_directory.get_student(command.student_id)
             if profile is None or not profile.active:
-                raise InvariantViolationError(
-                    f"Student {command.student_id} is not an active institutional student."
-                )
+                raise InvariantViolationError(f"Student {command.student_id} is not an active institutional student.")
 
         lab = self._lab_repo.get_by_id(command.lab_id)
         if lab is None:
@@ -219,9 +211,7 @@ class ReserveMachineUseCase:
         now = self._clock_port.now()
 
         lab_shifts_on_day = self._shift_repo.list_by_lab_and_date(lab.lab_id, slot.day_date)
-        machine_reservations_on_day = self._reservation_repo.list_by_machine_and_date(
-            machine.machine_id, slot.day_date
-        )
+        machine_reservations_on_day = self._reservation_repo.list_by_machine_and_date(machine.machine_id, slot.day_date)
         student_reservations = self._reservation_repo.list_by_student(command.student_id)
 
         reservation = self._domain_service.reserve_machine(
@@ -415,9 +405,7 @@ class ReleaseNoShowReservationsUseCase:
                             "Esta cancelación no se registra como ausencia suya."
                         ),
                     )
-                    self._notify_coordinators_missing_checkin(
-                        uncovered_shifts, lab_name, notified_shifts
-                    )
+                    self._notify_coordinators_missing_checkin(uncovered_shifts, lab_name, notified_shifts)
                 continue
 
             reservation.release_no_show(now)
@@ -443,13 +431,9 @@ class ReleaseNoShowReservationsUseCase:
         """Return covering SCHEDULED shifts when none of them has an attendance check-in."""
         if self._shift_repo is None or self._attendance_repo is None:
             return []
-        lab_shifts = self._shift_repo.list_by_lab_and_date(
-            reservation.lab_id, reservation.slot.day_date
-        )
+        lab_shifts = self._shift_repo.list_by_lab_and_date(reservation.lab_id, reservation.slot.day_date)
         covering = [
-            s
-            for s in lab_shifts
-            if s.status == ShiftStatus.SCHEDULED and s.slot.overlaps_with(reservation.slot)
+            s for s in lab_shifts if s.status == ShiftStatus.SCHEDULED and s.slot.overlaps_with(reservation.slot)
         ]
         if not covering:
             return []
@@ -483,8 +467,7 @@ class ReleaseNoShowReservationsUseCase:
                 if c.assigned_lab_id == shift.lab_id
             }
             recipients.update(
-                c.coordinator_id
-                for c in self._coordinator_repo.list_by_role(CoordinatorRole.SUPPORT_COORDINATOR)
+                c.coordinator_id for c in self._coordinator_repo.list_by_role(CoordinatorRole.SUPPORT_COORDINATOR)
             )
             for recipient_id in sorted(recipients):
                 self._notification_port.notify(
@@ -550,8 +533,7 @@ class MarkUncoveredShiftsUseCase:
                 month = (shift.slot.day_date.year, shift.slot.day_date.month)
                 if month not in closed_months:
                     closed_months[month] = (
-                        self._closure_repo is not None
-                        and self._closure_repo.get_by_month(*month) is not None
+                        self._closure_repo is not None and self._closure_repo.get_by_month(*month) is not None
                     )
                 if closed_months[month] or self._has_attendance(shift):
                     continue
@@ -570,8 +552,7 @@ class MarkUncoveredShiftsUseCase:
 
     def _has_attendance(self, shift: Shift) -> bool:
         return any(
-            record.shift_id == shift.shift_id
-            for record in self._attendance_repo.list_by_assistant(shift.assistant_id)
+            record.shift_id == shift.shift_id for record in self._attendance_repo.list_by_assistant(shift.assistant_id)
         )
 
     def _lab_name(self, lab_id: str) -> str:
@@ -587,19 +568,10 @@ class MarkUncoveredShiftsUseCase:
             if c.assigned_lab_id == shift.lab_id
         }
         recipients.update(
-            c.coordinator_id
-            for c in self._coordinator_repo.list_by_role(CoordinatorRole.SUPPORT_COORDINATOR)
+            c.coordinator_id for c in self._coordinator_repo.list_by_role(CoordinatorRole.SUPPORT_COORDINATOR)
         )
-        assistant = (
-            self._assistant_repo.get_by_id(shift.assistant_id)
-            if self._assistant_repo is not None
-            else None
-        )
-        who = (
-            f"{assistant.full_name} ({shift.assistant_id})"
-            if assistant is not None
-            else shift.assistant_id
-        )
+        assistant = self._assistant_repo.get_by_id(shift.assistant_id) if self._assistant_repo is not None else None
+        who = f"{assistant.full_name} ({shift.assistant_id})" if assistant is not None else shift.assistant_id
         for recipient_id in sorted(recipients):
             self._notification_port.notify(
                 recipient_id=recipient_id,
@@ -868,13 +840,11 @@ class RecordAttendanceUseCase:
         open_record = self._latest_open_record(command.assistant_id)
         if open_record is not None:
             raise AttendanceAlreadyOpenError(
-                f"Assistant {command.assistant_id} already has an open attendance record "
-                f"({open_record.record_id})."
+                f"Assistant {command.assistant_id} already has an open attendance record ({open_record.record_id})."
             )
         if (
             self._closure_repo is not None
-            and self._closure_repo.get_by_month(shift.slot.day_date.year, shift.slot.day_date.month)
-            is not None
+            and self._closure_repo.get_by_month(shift.slot.day_date.year, shift.slot.day_date.month) is not None
         ):
             raise StateConflictError(
                 f"Cannot check in to shift {shift.shift_id}: month "
@@ -884,9 +854,7 @@ class RecordAttendanceUseCase:
             existing.shift_id == shift.shift_id
             for existing in self._attendance_repo.list_by_assistant(command.assistant_id)
         ):
-            raise StateConflictError(
-                f"Shift {shift.shift_id} already has a recorded attendance."
-            )
+            raise StateConflictError(f"Shift {shift.shift_id} already has a recorded attendance.")
 
         now = self._clock_port.now()
         earliest = shift.slot.start_datetime() - timedelta(minutes=self.EARLY_CHECKIN_MINUTES)
@@ -917,22 +885,17 @@ class RecordAttendanceUseCase:
         self._require_assistant(command.assistant_id)
         record = self._latest_open_record(command.assistant_id, command.shift_id)
         if record is None:
-            raise NotFoundError(
-                f"No open attendance record found for assistant {command.assistant_id}."
-            )
+            raise NotFoundError(f"No open attendance record found for assistant {command.assistant_id}.")
         now = self._clock_port.now()
         if now.replace(second=0, microsecond=0) <= record.check_in.replace(second=0, microsecond=0):
             raise AttendanceTooShortError(
-                "Check-out must be at least one minute after check-in "
-                f"({record.check_in.strftime('%Y-%m-%d %H:%M')})."
+                f"Check-out must be at least one minute after check-in ({record.check_in.strftime('%Y-%m-%d %H:%M')})."
             )
         record.close_attendance(now)
         self._attendance_repo.save(record)
         return RecordAttendanceResult(record=record)
 
-    def admin_close_open_record(
-        self, command: AdminCloseAttendanceCommand
-    ) -> RecordAttendanceResult:
+    def admin_close_open_record(self, command: AdminCloseAttendanceCommand) -> RecordAttendanceResult:
         """Administratively close a forgotten open attendance record by an authorized coordinator."""
         if not isinstance(command.reason, str) or not command.reason.strip():
             raise InvariantViolationError("reason must be a non-empty string.")
@@ -943,9 +906,7 @@ class RecordAttendanceUseCase:
 
         coordinator = self._coordinator_repo.get_by_id(command.coordinator_id)
         if coordinator is None:
-            raise AuthorizationError(
-                f"Coordinator {command.coordinator_id} was not found or is not authorized."
-            )
+            raise AuthorizationError(f"Coordinator {command.coordinator_id} was not found or is not authorized.")
         record = self._attendance_repo.get_by_id(command.record_id)
         if record is None:
             raise NotFoundError(f"Attendance record {command.record_id} was not found.")
@@ -959,8 +920,7 @@ class RecordAttendanceUseCase:
 
         if (
             self._closure_repo is not None
-            and self._closure_repo.get_by_month(record.check_in.year, record.check_in.month)
-            is not None
+            and self._closure_repo.get_by_month(record.check_in.year, record.check_in.month) is not None
         ):
             raise StateConflictError(
                 f"Cannot close attendance record {record.record_id}: month "
@@ -974,9 +934,7 @@ class RecordAttendanceUseCase:
                 f"check_out_time ({command.check_out_time.strftime('%Y-%m-%d %H:%M')}) cannot "
                 f"exceed shift end ({shift.slot.end_datetime().strftime('%Y-%m-%d %H:%M')})."
             )
-        if command.check_out_time.replace(second=0, microsecond=0) <= record.check_in.replace(
-            second=0, microsecond=0
-        ):
+        if command.check_out_time.replace(second=0, microsecond=0) <= record.check_in.replace(second=0, microsecond=0):
             raise AttendanceTooShortError(
                 "Administrative check-out must be at least one minute after check-in "
                 f"({record.check_in.strftime('%Y-%m-%d %H:%M')})."
@@ -1008,9 +966,7 @@ class RecordAttendanceUseCase:
             raise NotFoundError(f"Assistant {assistant_id} was not found.")
         return assistant
 
-    def _latest_open_record(
-        self, assistant_id: str, shift_id: str | None = None
-    ) -> AttendanceRecord | None:
+    def _latest_open_record(self, assistant_id: str, shift_id: str | None = None) -> AttendanceRecord | None:
         open_records = [
             r
             for r in self._attendance_repo.list_by_assistant(assistant_id)
@@ -1067,9 +1023,7 @@ class CloseMonthUseCase:
 
         now = self._clock_port.now()
         first_day_next_month = (
-            date(command.year + 1, 1, 1)
-            if command.month == 12
-            else date(command.year, command.month + 1, 1)
+            date(command.year + 1, 1, 1) if command.month == 12 else date(command.year, command.month + 1, 1)
         )
         if now.date() < first_day_next_month:
             raise MonthClosureError(
@@ -1078,17 +1032,11 @@ class CloseMonthUseCase:
             )
 
         if self._closure_repo.get_by_month(command.year, command.month) is not None:
-            raise MonthClosureError(
-                f"Month {command.year:04d}-{command.month:02d} has already been closed."
-            )
+            raise MonthClosureError(f"Month {command.year:04d}-{command.month:02d} has already been closed.")
 
-        tariff_policy = self._tariff_policy_repo.get_effective_for(
-            date(command.year, command.month, 1)
-        )
+        tariff_policy = self._tariff_policy_repo.get_effective_for(date(command.year, command.month, 1))
         if tariff_policy is None:
-            raise MonthClosureError(
-                f"No effective tariff policy found for {command.year:04d}-{command.month:02d}."
-            )
+            raise MonthClosureError(f"No effective tariff policy found for {command.year:04d}-{command.month:02d}.")
 
         attendance_records = self._attendance_repo.list_by_month(command.year, command.month)
         assistants = self._assistant_repo.list_all()
@@ -1096,9 +1044,7 @@ class CloseMonthUseCase:
 
         # Hours already worked in the previous month count toward ISO weeks that
         # straddle the month boundary.
-        prev_year, prev_month = (
-            (command.year - 1, 12) if command.month == 1 else (command.year, command.month - 1)
-        )
+        prev_year, prev_month = (command.year - 1, 12) if command.month == 1 else (command.year, command.month - 1)
         month_weeks = {(r.assistant_id, r.iso_week()) for r in attendance_records}
         prior_week_records = [
             r
@@ -1138,8 +1084,7 @@ class CloseMonthUseCase:
             self._closure_repo.save(closure)
 
         support_recipients = {
-            c.coordinator_id
-            for c in self._coordinator_repo.list_by_role(CoordinatorRole.SUPPORT_COORDINATOR)
+            c.coordinator_id for c in self._coordinator_repo.list_by_role(CoordinatorRole.SUPPORT_COORDINATOR)
         }
         support_recipients.add(coordinator.coordinator_id)
         sorted_recipients = sorted(support_recipients)

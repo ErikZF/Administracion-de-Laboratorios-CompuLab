@@ -131,9 +131,7 @@ class PostgresTestCase(unittest.TestCase):
                 email="d@tec.ac.cr",
             )
         )
-        s.assistant_repo.save(
-            Assistant("A-02", "202208915", "Mariana Castro", AssistantCategory.CATEGORY_B, "16")
-        )
+        s.assistant_repo.save(Assistant("A-02", "202208915", "Mariana Castro", AssistantCategory.CATEGORY_B, "16"))
         s.machine_repo.save(Machine("M-A-01", "LAB-A", "A-PC01"))
         s.machine_repo.save(Machine("M-A-02", "LAB-A", "A-PC02"))
 
@@ -189,9 +187,7 @@ class RepositoryRoundTripTests(PostgresTestCase):
             ["C-SUP"],
         )
         with self.assertRaises(InvariantViolationError):  # FK to laboratories
-            s.coordinator_repo.save(
-                Coordinator("C-X", "Nadie", CoordinatorRole.LAB_COORDINATOR, "LAB-NOPE")
-            )
+            s.coordinator_repo.save(Coordinator("C-X", "Nadie", CoordinatorRole.LAB_COORDINATOR, "LAB-NOPE"))
 
     def test_assistants_keep_availability_order_and_decimal_cap(self) -> None:
         self._seed_basics()
@@ -274,7 +270,9 @@ class RepositoryRoundTripTests(PostgresTestCase):
         r1 = s.reservation_repo.get_by_id("R-1")
         assert r1 is not None
         self.assertEqual(r1.created_at, datetime(2026, 11, 1, 7, 45, 12))
-        self.assertEqual([r.reservation_id for r in s.reservation_repo.list_by_machine_and_date("M-A-02", day)], ["R-1", "R-2"])
+        self.assertEqual(
+            [r.reservation_id for r in s.reservation_repo.list_by_machine_and_date("M-A-02", day)], ["R-1", "R-2"]
+        )
         self.assertEqual([r.reservation_id for r in s.reservation_repo.list_by_student("S2")], ["R-2"])
         self.assertEqual(
             [r.reservation_id for r in s.reservation_repo.list_active_before(datetime(2026, 11, 2, 9, 0))],
@@ -300,7 +298,9 @@ class RepositoryRoundTripTests(PostgresTestCase):
                 Shift(shift_id, "LAB-A", "A-01", TimeSlot(day, time(8, 0), time(12, 0)), ShiftStatus.COMPLETED)
             )
         s.attendance_repo.save(
-            AttendanceRecord("ATT-1", "SH-O", "A-01", "LAB-A", datetime(2026, 10, 31, 23, 0), datetime(2026, 10, 31, 23, 59, 59))
+            AttendanceRecord(
+                "ATT-1", "SH-O", "A-01", "LAB-A", datetime(2026, 10, 31, 23, 0), datetime(2026, 10, 31, 23, 59, 59)
+            )
         )
         open_record = AttendanceRecord("ATT-2", "SH-N", "A-01", "LAB-A", datetime(2026, 11, 1, 0, 0))
         s.attendance_repo.save(open_record)
@@ -394,9 +394,13 @@ class IntegrityConstraintTests(PostgresTestCase):
         now = datetime(2026, 11, 1, 8, 0)
         repo.save(Reservation("R-1", "LAB-A", "M-A-01", "S1", TimeSlot(day, time(8, 0), time(10, 0)), created_at=now))
         with self.assertRaises(OverlapError):
-            repo.save(Reservation("R-2", "LAB-A", "M-A-01", "S2", TimeSlot(day, time(9, 0), time(11, 0)), created_at=now))
+            repo.save(
+                Reservation("R-2", "LAB-A", "M-A-01", "S2", TimeSlot(day, time(9, 0), time(11, 0)), created_at=now)
+            )
         with self.assertRaises(ReservationLimitError):
-            repo.save(Reservation("R-3", "LAB-A", "M-A-02", "S1", TimeSlot(day, time(14, 0), time(15, 0)), created_at=now))
+            repo.save(
+                Reservation("R-3", "LAB-A", "M-A-02", "S1", TimeSlot(day, time(14, 0), time(15, 0)), created_at=now)
+            )
         # Once released, the slot and the student's quota are free again.
         released = repo.get_by_id("R-1")
         assert released is not None
@@ -411,8 +415,12 @@ class IntegrityConstraintTests(PostgresTestCase):
         self._seed_basics()
         s = self.store
         oct_day = date(2026, 10, 5)
-        s.shift_repo.save(Shift("SH-O", "LAB-A", "A-01", TimeSlot(oct_day, time(18, 0), time(21, 0)), ShiftStatus.COMPLETED))
-        record = AttendanceRecord("ATT-1", "SH-O", "A-01", "LAB-A", datetime(2026, 10, 5, 18, 0), datetime(2026, 10, 5, 21, 0))
+        s.shift_repo.save(
+            Shift("SH-O", "LAB-A", "A-01", TimeSlot(oct_day, time(18, 0), time(21, 0)), ShiftStatus.COMPLETED)
+        )
+        record = AttendanceRecord(
+            "ATT-1", "SH-O", "A-01", "LAB-A", datetime(2026, 10, 5, 18, 0), datetime(2026, 10, 5, 21, 0)
+        )
         s.attendance_repo.save(record)
         policy = TariffPolicy("TP-2", date(2026, 7, 1), Money("2200"), Money("2750"), Decimal("25"))
         s.tariff_policy_repo.save(policy)
@@ -429,8 +437,15 @@ class IntegrityConstraintTests(PostgresTestCase):
             student_id="202310142",
         )
         closure = MonthlyClosure(
-            2026, 10, datetime(2026, 11, 1, 8, 30, 15), "C-SUP", policy, (line,), Money("8250"),
-            Decimal("0.3333333333333333333333333333"), "BECAS-2026-10",
+            2026,
+            10,
+            datetime(2026, 11, 1, 8, 30, 15),
+            "C-SUP",
+            policy,
+            (line,),
+            Money("8250"),
+            Decimal("0.3333333333333333333333333333"),
+            "BECAS-2026-10",
         )
         s.closure_repo.save(closure)
 
@@ -447,12 +462,16 @@ class IntegrityConstraintTests(PostgresTestCase):
 
         with self.assertRaises(MonthClosureError):  # cannot be saved/recomputed twice
             s.closure_repo.save(closure)
-        record_edit = AttendanceRecord("ATT-1", "SH-O", "A-01", "LAB-A", datetime(2026, 10, 5, 18, 0), datetime(2026, 10, 5, 22, 0))
+        record_edit = AttendanceRecord(
+            "ATT-1", "SH-O", "A-01", "LAB-A", datetime(2026, 10, 5, 18, 0), datetime(2026, 10, 5, 22, 0)
+        )
         with self.assertRaises(MonthClosureError):
             s.attendance_repo.save(record_edit)
         with self.assertRaises(MonthClosureError):
             s.attendance_repo.save(
-                AttendanceRecord("ATT-2", "SH-O", "A-01", "LAB-A", datetime(2026, 10, 6, 8, 0), datetime(2026, 10, 6, 9, 0))
+                AttendanceRecord(
+                    "ATT-2", "SH-O", "A-01", "LAB-A", datetime(2026, 10, 6, 8, 0), datetime(2026, 10, 6, 9, 0)
+                )
             )
         with self.assertRaises(MonthClosureError):
             s.shift_repo.save(Shift("SH-O2", "LAB-A", "A-01", TimeSlot(date(2026, 10, 30), time(8, 0), time(9, 0))))
@@ -635,9 +654,7 @@ class WebOnPostgresTests(PostgresTestCase):
         # 12:30: the morning shifts nobody checked in become UNCOVERED on both backends.
         self._same(pg, lite, "post", "/api/clock/advance", {"hours": 2})
         after_noon = self._same(pg, lite, "get", "/api/state", actor="C-SUP")
-        self.assertEqual(
-            next(s for s in after_noon["shifts"] if s["shift_id"] == "SH-101")["status"], "UNCOVERED"
-        )
+        self.assertEqual(next(s for s in after_noon["shifts"] if s["shift_id"] == "SH-101")["status"], "UNCOVERED")
         pg_login = pg.post("/api/auth/login", json={"identifier": "C-SUP", "password": "compulab123"})
         lite_login = lite.post("/api/auth/login", json={"identifier": "C-SUP", "password": "compulab123"})
         self.assertEqual(pg_login.status_code, 200)

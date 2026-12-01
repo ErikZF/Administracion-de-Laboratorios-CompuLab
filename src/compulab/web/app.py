@@ -26,9 +26,7 @@ ALLOWED_CORS_ORIGINS = frozenset(DEFAULT_CORS_ORIGINS)
 # Endpoints that only make sense for demos/acceptance tests (COMPULAB_DEMO_ENDPOINTS).
 DEMO_ENDPOINTS = frozenset({"/api/reset", "/api/clock/advance"})
 
-_INLINE_SCRIPT_RE = re.compile(
-    r"<script(?![^>]*\bsrc\s*=)[^>]*>(?P<body>.*?)</script>", re.IGNORECASE | re.DOTALL
-)
+_INLINE_SCRIPT_RE = re.compile(r"<script(?![^>]*\bsrc\s*=)[^>]*>(?P<body>.*?)</script>", re.IGNORECASE | re.DOTALL)
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 
@@ -159,9 +157,8 @@ def create_app(
     def _add_response_headers(response: Response) -> Response:
         _apply_cors_headers(response, request.headers.get("Origin"), cors_origins)
         if (
-            (request.path.startswith("/api/") and response.mimetype == "application/json")
-            or response.mimetype == "text/html"
-        ):
+            request.path.startswith("/api/") and response.mimetype == "application/json"
+        ) or response.mimetype == "text/html":
             response.headers["Cache-Control"] = "no-store"
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
@@ -169,9 +166,7 @@ def create_app(
         if csp is not None:
             response.headers.setdefault("Content-Security-Policy", csp)
             response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
-            response.headers.setdefault(
-                "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
-            )
+            response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         request_id = getattr(g, "request_id", None)
         if request_id:
             response.headers["X-Request-ID"] = request_id
@@ -256,9 +251,7 @@ def create_app(
                 "Run 'npm run build' inside frontend/ or use the Vite dev server at http://localhost:5173."
             )
             if request.accept_mimetypes.best == "application/json":
-                return jsonify({"status": "frontend_not_built", "message": message}), int(
-                    HTTPStatus.OK
-                )
+                return jsonify({"status": "frontend_not_built", "message": message}), int(HTTPStatus.OK)
             html = (
                 "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
                 "<title>Laboratorios Tec API Server</title></head><body>"

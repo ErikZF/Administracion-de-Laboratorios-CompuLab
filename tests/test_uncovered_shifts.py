@@ -141,11 +141,11 @@ class MarkUncoveredShiftsUseCaseTests(unittest.TestCase):
         self._shift("SH-LATE", time(9, 0), time(9, 30))
         # Closed attendance on one shift, an open (late) check-in on the other.
         self.attendance_repo.save(
-            AttendanceRecord("AR-1", "SH-ATTENDED", "AST-1", "LAB-1", datetime(2026, 11, 2, 7, 0), datetime(2026, 11, 2, 9, 0))
+            AttendanceRecord(
+                "AR-1", "SH-ATTENDED", "AST-1", "LAB-1", datetime(2026, 11, 2, 7, 0), datetime(2026, 11, 2, 9, 0)
+            )
         )
-        self.attendance_repo.save(
-            AttendanceRecord("AR-2", "SH-LATE", "AST-1", "LAB-1", datetime(2026, 11, 2, 9, 20))
-        )
+        self.attendance_repo.save(AttendanceRecord("AR-2", "SH-LATE", "AST-1", "LAB-1", datetime(2026, 11, 2, 9, 20)))
 
         result = self.use_case.execute()
 
@@ -284,9 +284,7 @@ class MarkUncoveredShiftsUseCaseTests(unittest.TestCase):
 
     def test_noshow_release_still_releases_when_assistant_checked_in(self) -> None:
         self._shift("SH-OPENED", time(8, 0), time(12, 0))
-        self.attendance_repo.save(
-            AttendanceRecord("AR-1", "SH-OPENED", "AST-1", "LAB-1", datetime(2026, 11, 2, 7, 55))
-        )
+        self.attendance_repo.save(AttendanceRecord("AR-1", "SH-OPENED", "AST-1", "LAB-1", datetime(2026, 11, 2, 7, 55)))
         res = self._reservation("R-NOSHOW", time(8, 0), time(10, 0), student_id="STU-1")
         self.clock.set_time(datetime(2026, 11, 2, 8, 16))
 

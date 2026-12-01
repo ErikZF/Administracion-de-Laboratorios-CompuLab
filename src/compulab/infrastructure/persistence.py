@@ -153,7 +153,7 @@ def open_store(
     if is_postgres_url(database_url):
         return open_postgres_store(str(database_url).strip(), **postgres_options)
     if database_url and str(database_url).startswith("sqlite:///"):
-        return open_sqlite_store(str(database_url)[len("sqlite:///"):] or ":memory:")
+        return open_sqlite_store(str(database_url)[len("sqlite:///") :] or ":memory:")
     if database_url:
         raise ValueError(
             "Unsupported database URL scheme; use postgresql://..., sqlite:///path "

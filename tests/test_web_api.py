@@ -49,13 +49,10 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(data["metrics"]["eligible_no_shows_now"], 0)
         res_101 = next(r for r in data["reservations"] if r["reservation_id"] == "RES-101")
         self.assertEqual(res_101["status"], "CANCELLED_BY_SYSTEM")
-        student_state = self.client.get(
-            "/api/state", headers=self._auth_headers("202401005")
-        ).get_json()
+        student_state = self.client.get("/api/state", headers=self._auth_headers("202401005")).get_json()
         self.assertTrue(
             any(
-                n["recipient_id"] == "202401005"
-                and n["subject"] == "Reserva cancelada: turno sin asistente"
+                n["recipient_id"] == "202401005" and n["subject"] == "Reserva cancelada: turno sin asistente"
                 for n in student_state["notifications"]
             )
         )
@@ -136,9 +133,7 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(bad_json.status_code, 400)
         self.assertEqual(bad_json.get_json()["code"], "INVALID_REQUEST")
 
-        non_obj = self.client.post(
-            "/api/shifts/assign", headers=headers, json=["not", "an", "object"]
-        )
+        non_obj = self.client.post("/api/shifts/assign", headers=headers, json=["not", "an", "object"])
         self.assertEqual(non_obj.status_code, 400)
         self.assertEqual(non_obj.get_json()["code"], "INVALID_REQUEST")
 
@@ -422,9 +417,7 @@ class WebApiTests(unittest.TestCase):
         machine = next(m for m in state["machines"] if m["machine_id"] == "M-C1-02")
         self.assertEqual(machine["status"], "IN_SERVICE")
 
-        oos = self.client.post(
-            url, headers=a1_headers, json={"machine_id": "M-C1-02", "actor_id": "A-01"}
-        )
+        oos = self.client.post(url, headers=a1_headers, json={"machine_id": "M-C1-02", "actor_id": "A-01"})
         self.assertEqual(oos.status_code, 200)
         self.assertEqual(set(oos.get_json()), {"machine", "cancelled_reservation_ids", "notifications"})
         self.assertEqual(oos.get_json()["machine"]["status"], "OUT_OF_SERVICE")
@@ -447,9 +440,7 @@ class WebApiTests(unittest.TestCase):
 
         # After SH-101 ends (12:00) A-01 is no longer on duty in LAB-C1.
         self.client.post("/api/clock/advance", json={"iso_datetime": "2026-11-01T12:00"})
-        late = self.client.post(
-            url, headers=a1_headers, json={"machine_id": "M-C1-02", "actor_id": "A-01"}
-        )
+        late = self.client.post(url, headers=a1_headers, json={"machine_id": "M-C1-02", "actor_id": "A-01"})
         self.assertEqual(late.status_code, 403)
 
     def test_assign_shift_that_starts_in_the_past_is_rejected(self) -> None:
@@ -1034,9 +1025,7 @@ class WebApiTests(unittest.TestCase):
                 for n in state_sup["notifications"]
             )
         )
-        self.assertFalse(
-            any(n["subject"].startswith("Turno no cubierto") for n in state_c2["notifications"])
-        )
+        self.assertFalse(any(n["subject"].startswith("Turno no cubierto") for n in state_c2["notifications"]))
 
         # The crossing reservation lost its 11:50-12:00 coverage: cancelled, student told.
         reservation = next(r for r in state_s1["reservations"] if r["reservation_id"] == res_id)
@@ -1129,18 +1118,14 @@ class WebApiTests(unittest.TestCase):
         from compulab.web.config import Settings
 
         # (a) seed=False with real clock: NO fake assistants or shifts even if a lab exists
-        app_unseeded = create_app(
-            settings=Settings(sqlite_path=":memory:", use_real_clock=True, seed=False)
-        )
+        app_unseeded = create_app(settings=Settings(sqlite_path=":memory:", use_real_clock=True, seed=False))
         self.addCleanup(app_unseeded.config["COMPULAB_RUNTIME"].store.close)
         c_unseeded = app_unseeded.config["COMPULAB_RUNTIME"].container
         c_unseeded.lab_repo.save(Laboratory("LAB-C1", "Lab 1", "Cartago", 10))
         self.assertEqual(c_unseeded.assistant_repo.list_all(), [])
 
         # (b) seed=True, real clock, default demo_staff=False: weekdays are free for CU-04
-        app_real = create_app(
-            settings=Settings(sqlite_path=":memory:", use_real_clock=True, seed=True)
-        )
+        app_real = create_app(settings=Settings(sqlite_path=":memory:", use_real_clock=True, seed=True))
         self.addCleanup(app_real.config["COMPULAB_RUNTIME"].store.close)
         client_real = app_real.test_client()
         # Pick the next upcoming Monday (weekday 0, when A-01 is available in LAB-C1 08:00-18:00)
@@ -1227,35 +1212,26 @@ class WebApiTests(unittest.TestCase):
 
                 s1_state = c1.get("/api/state", headers=self._auth_headers("202401001", c1)).get_json()
                 s2_state = c1.get("/api/state", headers=self._auth_headers("202401002", c1)).get_json()
-                self.assertTrue(
-                    all(n["recipient_id"] == "202401001" for n in s1_state["notifications"])
-                )
+                self.assertTrue(all(n["recipient_id"] == "202401001" for n in s1_state["notifications"]))
                 self.assertGreaterEqual(len(s1_state["notifications"]), 1)
-                self.assertFalse(
-                    any(n["recipient_id"] == "202401001" for n in s2_state["notifications"])
-                )
+                self.assertFalse(any(n["recipient_id"] == "202401001" for n in s2_state["notifications"]))
 
             # Restart app against the same SQLite DB: notifications survive!
             app2 = create_app(db_path=db_file)
             with closing(app2.config["COMPULAB_RUNTIME"].store):
                 c2 = app2.test_client()
                 s1_after = c2.get("/api/state", headers=self._auth_headers("202401001", c2)).get_json()
-                self.assertTrue(
-                    any(n["subject"] == "Reserva confirmada" for n in s1_after["notifications"])
-                )
+                self.assertTrue(any(n["subject"] == "Reserva confirmada" for n in s1_after["notifications"]))
 
     def test_a8_overdue_reservation_with_uncovered_shift_cancelled_not_noshow(self) -> None:
         # SH-103 (LAB-C2, 08:00-12:00) has NO check-in; advance past RES-102 (08:20) grace to 08:36
         self.client.post("/api/clock/advance", json={"minutes": 6})
-        s2_state = self.client.get(
-            "/api/state", headers=self._auth_headers("202401002")
-        ).get_json()
+        s2_state = self.client.get("/api/state", headers=self._auth_headers("202401002")).get_json()
         res_102 = next(r for r in s2_state["reservations"] if r["reservation_id"] == "RES-102")
         self.assertEqual(res_102["status"], "CANCELLED_BY_SYSTEM")
         self.assertTrue(
             any(
-                n["subject"] == "Reserva cancelada: turno sin asistente"
-                and "RES-102" in n["body"]
+                n["subject"] == "Reserva cancelada: turno sin asistente" and "RES-102" in n["body"]
                 for n in s2_state["notifications"]
             )
         )
@@ -1310,7 +1286,10 @@ class RealClockCoverageTests(unittest.TestCase):
 
         def all_shifts() -> list:
             return [
-                s for lab in c.lab_repo.list_all() for d in days for s in c.shift_repo.list_by_lab_and_date(lab.lab_id, d)
+                s
+                for lab in c.lab_repo.list_all()
+                for d in days
+                for s in c.shift_repo.list_by_lab_and_date(lab.lab_id, d)
             ]
 
         ensure_real_schedules(c, start, days=14)
@@ -1341,7 +1320,10 @@ class RealClockCoverageTests(unittest.TestCase):
                     self.assertEqual(_free_intervals(blocks[0][0], blocks[-1][1], scheduled), [], (lab.lab_id, d))
                 else:
                     self.assertFalse(
-                        any(s.shift_id.startswith(f"SH-{lab.lab_id}-") for s in c.shift_repo.list_by_lab_and_date(lab.lab_id, d))
+                        any(
+                            s.shift_id.startswith(f"SH-{lab.lab_id}-")
+                            for s in c.shift_repo.list_by_lab_and_date(lab.lab_id, d)
+                        )
                     )
 
         # No assistant exceeds the weekly cap or has overlapping shifts.
@@ -1374,9 +1356,7 @@ class RealClockCoverageTests(unittest.TestCase):
         monday = date(2026, 11, 9)
         c.clock.set_time(datetime(2026, 11, 9, 12, 0))
         ensure_real_schedules(c, monday, days=1)
-        starts = sorted(
-            s.slot.start_time for s in c.shift_repo.list_by_lab_and_date("LAB-C1", monday)
-        )
+        starts = sorted(s.slot.start_time for s in c.shift_repo.list_by_lab_and_date("LAB-C1", monday))
         # 07:00-11:00 is over: it is not scheduled after the fact (it would only turn
         # UNCOVERED at once); the running and later blocks are.
         self.assertEqual(starts, [time(11, 0), time(15, 0), time(18, 0)])

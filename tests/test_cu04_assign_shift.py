@@ -48,12 +48,8 @@ class AssignShiftUseCaseTests(unittest.TestCase):
         self.lab_repo.save(self.lab_cartago)
         self.lab_repo.save(self.lab_san_jose)
 
-        self.coord_c1 = Coordinator(
-            "COORD-C1", "Jorge Diaz", CoordinatorRole.LAB_COORDINATOR, "LAB-C1"
-        )
-        self.support_coord = Coordinator(
-            "COORD-SUP", "Sofia Salas", CoordinatorRole.SUPPORT_COORDINATOR, None
-        )
+        self.coord_c1 = Coordinator("COORD-C1", "Jorge Diaz", CoordinatorRole.LAB_COORDINATOR, "LAB-C1")
+        self.support_coord = Coordinator("COORD-SUP", "Sofia Salas", CoordinatorRole.SUPPORT_COORDINATOR, None)
         self.coord_repo.save(self.coord_c1)
         self.coord_repo.save(self.support_coord)
 

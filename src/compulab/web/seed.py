@@ -362,26 +362,62 @@ def create_seeded_container(initial_time: datetime | None = None) -> AppContaine
     # Closed attendance records for October 2026 (2026-10) ready to close month
     october_attendance = (
         # A-01 (Cap 12h/week): Week 41 = 11h, Week 42 = 14h (2h unpaid excess!), Week 43 = 8h
-        AttendanceRecord("ATT-1001", "SH-OCT-01", "A-01", "LAB-C1", datetime(2026, 10, 5, 8, 0), datetime(2026, 10, 5, 12, 0)),
-        AttendanceRecord("ATT-1002", "SH-OCT-02", "A-01", "LAB-C1", datetime(2026, 10, 7, 8, 0), datetime(2026, 10, 7, 12, 0)),
-        AttendanceRecord("ATT-1003", "SH-OCT-03", "A-01", "LAB-C1", datetime(2026, 10, 9, 18, 0), datetime(2026, 10, 9, 21, 0)),
-        AttendanceRecord("ATT-1004", "SH-OCT-04", "A-01", "LAB-C1", datetime(2026, 10, 12, 8, 0), datetime(2026, 10, 12, 13, 0)),
-        AttendanceRecord("ATT-1005", "SH-OCT-05", "A-01", "LAB-C1", datetime(2026, 10, 14, 8, 0), datetime(2026, 10, 14, 13, 0)),
-        AttendanceRecord("ATT-1006", "SH-OCT-06", "A-01", "LAB-C1", datetime(2026, 10, 16, 13, 0), datetime(2026, 10, 16, 17, 0)),
-        AttendanceRecord("ATT-1007", "SH-OCT-07", "A-01", "LAB-C1", datetime(2026, 10, 19, 8, 0), datetime(2026, 10, 19, 12, 0)),
-        AttendanceRecord("ATT-1008", "SH-OCT-08", "A-01", "LAB-C1", datetime(2026, 10, 25, 9, 0), datetime(2026, 10, 25, 13, 0)),
+        AttendanceRecord(
+            "ATT-1001", "SH-OCT-01", "A-01", "LAB-C1", datetime(2026, 10, 5, 8, 0), datetime(2026, 10, 5, 12, 0)
+        ),
+        AttendanceRecord(
+            "ATT-1002", "SH-OCT-02", "A-01", "LAB-C1", datetime(2026, 10, 7, 8, 0), datetime(2026, 10, 7, 12, 0)
+        ),
+        AttendanceRecord(
+            "ATT-1003", "SH-OCT-03", "A-01", "LAB-C1", datetime(2026, 10, 9, 18, 0), datetime(2026, 10, 9, 21, 0)
+        ),
+        AttendanceRecord(
+            "ATT-1004", "SH-OCT-04", "A-01", "LAB-C1", datetime(2026, 10, 12, 8, 0), datetime(2026, 10, 12, 13, 0)
+        ),
+        AttendanceRecord(
+            "ATT-1005", "SH-OCT-05", "A-01", "LAB-C1", datetime(2026, 10, 14, 8, 0), datetime(2026, 10, 14, 13, 0)
+        ),
+        AttendanceRecord(
+            "ATT-1006", "SH-OCT-06", "A-01", "LAB-C1", datetime(2026, 10, 16, 13, 0), datetime(2026, 10, 16, 17, 0)
+        ),
+        AttendanceRecord(
+            "ATT-1007", "SH-OCT-07", "A-01", "LAB-C1", datetime(2026, 10, 19, 8, 0), datetime(2026, 10, 19, 12, 0)
+        ),
+        AttendanceRecord(
+            "ATT-1008", "SH-OCT-08", "A-01", "LAB-C1", datetime(2026, 10, 25, 9, 0), datetime(2026, 10, 25, 13, 0)
+        ),
         # A-02 (Cap 16h/week): 12h regular + 12h surcharge
-        AttendanceRecord("ATT-1009", "SH-OCT-09", "A-02", "LAB-C2", datetime(2026, 10, 6, 13, 0), datetime(2026, 10, 6, 17, 0)),
-        AttendanceRecord("ATT-1010", "SH-OCT-10", "A-02", "LAB-C2", datetime(2026, 10, 10, 9, 0), datetime(2026, 10, 10, 13, 0)),
-        AttendanceRecord("ATT-1011", "SH-OCT-11", "A-02", "LAB-C2", datetime(2026, 10, 13, 18, 0), datetime(2026, 10, 13, 22, 0)),
-        AttendanceRecord("ATT-1012", "SH-OCT-12", "A-02", "LAB-C2", datetime(2026, 10, 15, 8, 0), datetime(2026, 10, 15, 12, 0)),
-        AttendanceRecord("ATT-1013", "SH-OCT-13", "A-02", "LAB-C2", datetime(2026, 10, 20, 13, 0), datetime(2026, 10, 20, 17, 0)),
-        AttendanceRecord("ATT-1014", "SH-OCT-14", "A-02", "LAB-C2", datetime(2026, 10, 24, 9, 0), datetime(2026, 10, 24, 13, 0)),
+        AttendanceRecord(
+            "ATT-1009", "SH-OCT-09", "A-02", "LAB-C2", datetime(2026, 10, 6, 13, 0), datetime(2026, 10, 6, 17, 0)
+        ),
+        AttendanceRecord(
+            "ATT-1010", "SH-OCT-10", "A-02", "LAB-C2", datetime(2026, 10, 10, 9, 0), datetime(2026, 10, 10, 13, 0)
+        ),
+        AttendanceRecord(
+            "ATT-1011", "SH-OCT-11", "A-02", "LAB-C2", datetime(2026, 10, 13, 18, 0), datetime(2026, 10, 13, 22, 0)
+        ),
+        AttendanceRecord(
+            "ATT-1012", "SH-OCT-12", "A-02", "LAB-C2", datetime(2026, 10, 15, 8, 0), datetime(2026, 10, 15, 12, 0)
+        ),
+        AttendanceRecord(
+            "ATT-1013", "SH-OCT-13", "A-02", "LAB-C2", datetime(2026, 10, 20, 13, 0), datetime(2026, 10, 20, 17, 0)
+        ),
+        AttendanceRecord(
+            "ATT-1014", "SH-OCT-14", "A-02", "LAB-C2", datetime(2026, 10, 24, 9, 0), datetime(2026, 10, 24, 13, 0)
+        ),
         # A-03 (Cap 12h/week): 8h regular + 6h surcharge
-        AttendanceRecord("ATT-1015", "SH-OCT-15", "A-03", "LAB-SJ1", datetime(2026, 10, 12, 8, 0), datetime(2026, 10, 12, 12, 0)),
-        AttendanceRecord("ATT-1016", "SH-OCT-16", "A-03", "LAB-SJ1", datetime(2026, 10, 15, 18, 0), datetime(2026, 10, 15, 21, 0)),
-        AttendanceRecord("ATT-1017", "SH-OCT-17", "A-03", "LAB-SJ2", datetime(2026, 10, 19, 8, 0), datetime(2026, 10, 19, 12, 0)),
-        AttendanceRecord("ATT-1018", "SH-OCT-18", "A-03", "LAB-SJ2", datetime(2026, 10, 22, 18, 0), datetime(2026, 10, 22, 21, 0)),
+        AttendanceRecord(
+            "ATT-1015", "SH-OCT-15", "A-03", "LAB-SJ1", datetime(2026, 10, 12, 8, 0), datetime(2026, 10, 12, 12, 0)
+        ),
+        AttendanceRecord(
+            "ATT-1016", "SH-OCT-16", "A-03", "LAB-SJ1", datetime(2026, 10, 15, 18, 0), datetime(2026, 10, 15, 21, 0)
+        ),
+        AttendanceRecord(
+            "ATT-1017", "SH-OCT-17", "A-03", "LAB-SJ2", datetime(2026, 10, 19, 8, 0), datetime(2026, 10, 19, 12, 0)
+        ),
+        AttendanceRecord(
+            "ATT-1018", "SH-OCT-18", "A-03", "LAB-SJ2", datetime(2026, 10, 22, 18, 0), datetime(2026, 10, 22, 21, 0)
+        ),
     )
     # Scheduled shifts behind the October attendance. Payroll applies the surcharge by
     # the scheduled shift start (18:00 or later, or Saturday/Sunday): SH-OCT-03/11/16/18
@@ -530,32 +566,72 @@ class _CoveragePersona:
 COVERAGE_WEEKLY_CAP = Decimal("20")
 COVERAGE_PERSONAS: dict[str, tuple[_CoveragePersona, ...]] = {
     "LAB-C1": (
-        _CoveragePersona("A-C1-01", "202230101", "Valentina Ramírez Solano", "vramirez@tec.ac.cr", AssistantCategory.CATEGORY_A),
-        _CoveragePersona("A-C1-02", "202230102", "José Pablo Chaves Ureña", "jchaves@tec.ac.cr", AssistantCategory.CATEGORY_B),
-        _CoveragePersona("A-C1-03", "202230103", "Andrea Porras Jiménez", "aporras@tec.ac.cr", AssistantCategory.CATEGORY_A),
-        _CoveragePersona("A-C1-04", "202230104", "Kevin Alvarado Mora", "kalvarado@tec.ac.cr", AssistantCategory.CATEGORY_B),
-        _CoveragePersona("A-C1-05", "202230105", "Natalia Quirós Vega", "nquiros@tec.ac.cr", AssistantCategory.CATEGORY_A),
+        _CoveragePersona(
+            "A-C1-01", "202230101", "Valentina Ramírez Solano", "vramirez@tec.ac.cr", AssistantCategory.CATEGORY_A
+        ),
+        _CoveragePersona(
+            "A-C1-02", "202230102", "José Pablo Chaves Ureña", "jchaves@tec.ac.cr", AssistantCategory.CATEGORY_B
+        ),
+        _CoveragePersona(
+            "A-C1-03", "202230103", "Andrea Porras Jiménez", "aporras@tec.ac.cr", AssistantCategory.CATEGORY_A
+        ),
+        _CoveragePersona(
+            "A-C1-04", "202230104", "Kevin Alvarado Mora", "kalvarado@tec.ac.cr", AssistantCategory.CATEGORY_B
+        ),
+        _CoveragePersona(
+            "A-C1-05", "202230105", "Natalia Quirós Vega", "nquiros@tec.ac.cr", AssistantCategory.CATEGORY_A
+        ),
     ),
     "LAB-C2": (
-        _CoveragePersona("A-C2-01", "202230201", "Fabián Arias Rojas", "farias@tec.ac.cr", AssistantCategory.CATEGORY_B),
-        _CoveragePersona("A-C2-02", "202230202", "Sofía Montero Brenes", "smontero@tec.ac.cr", AssistantCategory.CATEGORY_A),
-        _CoveragePersona("A-C2-03", "202230203", "Daniel Herrera Cordero", "dherrera@tec.ac.cr", AssistantCategory.CATEGORY_A),
-        _CoveragePersona("A-C2-04", "202230204", "María José Salas Campos", "msalas@tec.ac.cr", AssistantCategory.CATEGORY_B),
-        _CoveragePersona("A-C2-05", "202230205", "Alejandro Vargas Picado", "avargas@tec.ac.cr", AssistantCategory.CATEGORY_A),
+        _CoveragePersona(
+            "A-C2-01", "202230201", "Fabián Arias Rojas", "farias@tec.ac.cr", AssistantCategory.CATEGORY_B
+        ),
+        _CoveragePersona(
+            "A-C2-02", "202230202", "Sofía Montero Brenes", "smontero@tec.ac.cr", AssistantCategory.CATEGORY_A
+        ),
+        _CoveragePersona(
+            "A-C2-03", "202230203", "Daniel Herrera Cordero", "dherrera@tec.ac.cr", AssistantCategory.CATEGORY_A
+        ),
+        _CoveragePersona(
+            "A-C2-04", "202230204", "María José Salas Campos", "msalas@tec.ac.cr", AssistantCategory.CATEGORY_B
+        ),
+        _CoveragePersona(
+            "A-C2-05", "202230205", "Alejandro Vargas Picado", "avargas@tec.ac.cr", AssistantCategory.CATEGORY_A
+        ),
     ),
     "LAB-SJ1": (
-        _CoveragePersona("A-SJ1-01", "202230301", "Camila Esquivel Rodríguez", "cesquivel@tec.ac.cr", AssistantCategory.CATEGORY_B),
-        _CoveragePersona("A-SJ1-02", "202230302", "Luis Diego Barrantes Soto", "lbarrantes@tec.ac.cr", AssistantCategory.CATEGORY_A),
-        _CoveragePersona("A-SJ1-03", "202230303", "Paula Méndez Zúñiga", "pmendez@tec.ac.cr", AssistantCategory.CATEGORY_B),
-        _CoveragePersona("A-SJ1-04", "202230304", "Gabriela Segura Navarro", "gsegura@tec.ac.cr", AssistantCategory.CATEGORY_A),
-        _CoveragePersona("A-SJ1-05", "202230305", "Andrés Villalobos Castro", "avillalobos@tec.ac.cr", AssistantCategory.CATEGORY_B),
+        _CoveragePersona(
+            "A-SJ1-01", "202230301", "Camila Esquivel Rodríguez", "cesquivel@tec.ac.cr", AssistantCategory.CATEGORY_B
+        ),
+        _CoveragePersona(
+            "A-SJ1-02", "202230302", "Luis Diego Barrantes Soto", "lbarrantes@tec.ac.cr", AssistantCategory.CATEGORY_A
+        ),
+        _CoveragePersona(
+            "A-SJ1-03", "202230303", "Paula Méndez Zúñiga", "pmendez@tec.ac.cr", AssistantCategory.CATEGORY_B
+        ),
+        _CoveragePersona(
+            "A-SJ1-04", "202230304", "Gabriela Segura Navarro", "gsegura@tec.ac.cr", AssistantCategory.CATEGORY_A
+        ),
+        _CoveragePersona(
+            "A-SJ1-05", "202230305", "Andrés Villalobos Castro", "avillalobos@tec.ac.cr", AssistantCategory.CATEGORY_B
+        ),
     ),
     "LAB-SJ2": (
-        _CoveragePersona("A-SJ2-01", "202230401", "Mariela Cascante León", "mcascante@tec.ac.cr", AssistantCategory.CATEGORY_A),
-        _CoveragePersona("A-SJ2-02", "202230402", "Esteban Arguedas Solís", "earguedas@tec.ac.cr", AssistantCategory.CATEGORY_B),
-        _CoveragePersona("A-SJ2-03", "202230403", "Ricardo Umaña Fallas", "rumana@tec.ac.cr", AssistantCategory.CATEGORY_A),
-        _CoveragePersona("A-SJ2-04", "202230404", "Daniela Pacheco Ríos", "dpacheco@tec.ac.cr", AssistantCategory.CATEGORY_B),
-        _CoveragePersona("A-SJ2-05", "202230405", "Jorge Cordero Alfaro", "jcordero@tec.ac.cr", AssistantCategory.CATEGORY_A),
+        _CoveragePersona(
+            "A-SJ2-01", "202230401", "Mariela Cascante León", "mcascante@tec.ac.cr", AssistantCategory.CATEGORY_A
+        ),
+        _CoveragePersona(
+            "A-SJ2-02", "202230402", "Esteban Arguedas Solís", "earguedas@tec.ac.cr", AssistantCategory.CATEGORY_B
+        ),
+        _CoveragePersona(
+            "A-SJ2-03", "202230403", "Ricardo Umaña Fallas", "rumana@tec.ac.cr", AssistantCategory.CATEGORY_A
+        ),
+        _CoveragePersona(
+            "A-SJ2-04", "202230404", "Daniela Pacheco Ríos", "dpacheco@tec.ac.cr", AssistantCategory.CATEGORY_B
+        ),
+        _CoveragePersona(
+            "A-SJ2-05", "202230405", "Jorge Cordero Alfaro", "jcordero@tec.ac.cr", AssistantCategory.CATEGORY_A
+        ),
     ),
 }
 
@@ -639,9 +715,7 @@ def ensure_real_schedules(
 
             default_hash = get_default_password_hashes().get("assistant")
             if default_hash:
-                container.db.save_credentials(
-                    {aid: ("assistant", default_hash) for aid in created_coverage_ids}
-                )
+                container.db.save_credentials({aid: ("assistant", default_hash) for aid in created_coverage_ids})
         except Exception:
             pass
 
@@ -781,9 +855,9 @@ def create_sqlite_container(
 
 
 def _all_coordinators(coordinator_repo: Any) -> list[Coordinator]:
-    return coordinator_repo.list_by_role(
-        CoordinatorRole.SUPPORT_COORDINATOR
-    ) + coordinator_repo.list_by_role(CoordinatorRole.LAB_COORDINATOR)
+    return coordinator_repo.list_by_role(CoordinatorRole.SUPPORT_COORDINATOR) + coordinator_repo.list_by_role(
+        CoordinatorRole.LAB_COORDINATOR
+    )
 
 
 def _settle_seed_history(seeded: AppContainer, until: datetime) -> None:
@@ -889,9 +963,7 @@ def _backfill_seed_emails(store: PersistenceStore, initial_time: datetime | None
     if not seeded_emails_needed:
         return
     seeded = create_seeded_container(initial_time)
-    seeded_coord_emails = {
-        c.coordinator_id: c.email for c in _all_coordinators(seeded.coordinator_repo)
-    }
+    seeded_coord_emails = {c.coordinator_id: c.email for c in _all_coordinators(seeded.coordinator_repo)}
     for existing_coord in _all_coordinators(coordinator_repo):
         if not existing_coord.email and existing_coord.coordinator_id in seeded_coord_emails:
             coordinator_repo.save(
@@ -904,9 +976,7 @@ def _backfill_seed_emails(store: PersistenceStore, initial_time: datetime | None
                 )
             )
     seeded_asst_emails = {a.assistant_id: a.email for a in seeded.assistant_repo.list_all()}
-    seeded_asst_emails.update(
-        {p.assistant_id: p.email for personas in COVERAGE_PERSONAS.values() for p in personas}
-    )
+    seeded_asst_emails.update({p.assistant_id: p.email for personas in COVERAGE_PERSONAS.values() for p in personas})
     for existing_asst in assistant_repo.list_all():
         if not existing_asst.email and existing_asst.assistant_id in seeded_asst_emails:
             assistant_repo.save(
@@ -939,9 +1009,7 @@ def refresh_shared_state(container: AppContainer) -> None:
     if "known_shift_dates" in meta:
         container.known_shift_dates |= {date.fromisoformat(s) for s in meta["known_shift_dates"]}
     if "known_attendance_months" in meta:
-        container.known_attendance_months |= {
-            (int(pair[0]), int(pair[1])) for pair in meta["known_attendance_months"]
-        }
+        container.known_attendance_months |= {(int(pair[0]), int(pair[1])) for pair in meta["known_attendance_months"]}
     if "closed_months" in meta:
         container.closed_months = [(int(pair[0]), int(pair[1])) for pair in meta["closed_months"]]
 
@@ -987,21 +1055,13 @@ def create_persistent_container(
     closure_repo = store.closure_repo
 
     students = db.load_students()
-    known_shift_dates = {
-        date.fromisoformat(s) for s in db.get_meta("known_shift_dates", [])
-    }
+    known_shift_dates = {date.fromisoformat(s) for s in db.get_meta("known_shift_dates", [])}
     known_attendance_months = {
-        (int(pair[0]), int(pair[1]))
-        for pair in db.get_meta("known_attendance_months", [[2026, 10]])
+        (int(pair[0]), int(pair[1])) for pair in db.get_meta("known_attendance_months", [[2026, 10]])
     }
-    closed_months = [
-        (int(pair[0]), int(pair[1]))
-        for pair in db.get_meta("closed_months", [])
-    ]
+    closed_months = [(int(pair[0]), int(pair[1])) for pair in db.get_meta("closed_months", [])]
 
-    clock: ClockPort = (
-        SystemClock() if use_real_clock else store.make_clock(initial_time or DEFAULT_INITIAL_TIME)
-    )
+    clock: ClockPort = SystemClock() if use_real_clock else store.make_clock(initial_time or DEFAULT_INITIAL_TIME)
     notifications: NotificationPort = (
         store.notifications if store.notifications is not None else InMemoryNotificationAdapter()
     )

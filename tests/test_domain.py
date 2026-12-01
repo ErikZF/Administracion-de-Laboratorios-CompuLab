@@ -248,9 +248,33 @@ class DomainServicesTests(unittest.TestCase):
 
         # Weekly limit 6h enforcement
         prior = [
-            Reservation("P1", "LAB-1", "M2", "STU-1", TimeSlot(date(2026, 11, 16), time(8, 0), time(10, 0)), ReservationStatus.COMPLETED, now),
-            Reservation("P2", "LAB-1", "M2", "STU-1", TimeSlot(date(2026, 11, 16), time(10, 0), time(12, 0)), ReservationStatus.COMPLETED, now),
-            Reservation("P3", "LAB-1", "M2", "STU-1", TimeSlot(date(2026, 11, 17), time(8, 0), time(10, 0)), ReservationStatus.COMPLETED, now),
+            Reservation(
+                "P1",
+                "LAB-1",
+                "M2",
+                "STU-1",
+                TimeSlot(date(2026, 11, 16), time(8, 0), time(10, 0)),
+                ReservationStatus.COMPLETED,
+                now,
+            ),
+            Reservation(
+                "P2",
+                "LAB-1",
+                "M2",
+                "STU-1",
+                TimeSlot(date(2026, 11, 16), time(10, 0), time(12, 0)),
+                ReservationStatus.COMPLETED,
+                now,
+            ),
+            Reservation(
+                "P3",
+                "LAB-1",
+                "M2",
+                "STU-1",
+                TimeSlot(date(2026, 11, 17), time(8, 0), time(10, 0)),
+                ReservationStatus.COMPLETED,
+                now,
+            ),
         ]
         with self.assertRaises(ReservationLimitError):
             svc.reserve_machine(
@@ -286,9 +310,15 @@ class DomainServicesTests(unittest.TestCase):
         r3 = AttendanceRecord("AR-3", "S3", "A1", "LAB-1", datetime(2026, 10, 9, 8, 0), datetime(2026, 10, 9, 13, 0))
 
         shifts = {
-            "S1": Shift("S1", "LAB-1", "A1", TimeSlot(date(2026, 10, 5), time(8, 0), time(14, 0)), ShiftStatus.COMPLETED),
-            "S2": Shift("S2", "LAB-1", "A1", TimeSlot(date(2026, 10, 7), time(18, 0), time(22, 0)), ShiftStatus.COMPLETED),
-            "S3": Shift("S3", "LAB-1", "A1", TimeSlot(date(2026, 10, 9), time(8, 0), time(13, 0)), ShiftStatus.COMPLETED),
+            "S1": Shift(
+                "S1", "LAB-1", "A1", TimeSlot(date(2026, 10, 5), time(8, 0), time(14, 0)), ShiftStatus.COMPLETED
+            ),
+            "S2": Shift(
+                "S2", "LAB-1", "A1", TimeSlot(date(2026, 10, 7), time(18, 0), time(22, 0)), ShiftStatus.COMPLETED
+            ),
+            "S3": Shift(
+                "S3", "LAB-1", "A1", TimeSlot(date(2026, 10, 9), time(8, 0), time(13, 0)), ShiftStatus.COMPLETED
+            ),
         }
 
         lines, total_payout, total_excess = svc.consolidate_month(
@@ -310,9 +340,7 @@ class DomainServicesTests(unittest.TestCase):
     def test_payroll_prior_week_records_consume_cap_but_are_not_paid(self) -> None:
         svc = PayrollConsolidationDomainService()
         assistant = Assistant("A1", "S1", "Carlos", AssistantCategory.CATEGORY_A, Decimal("10"))
-        policy = TariffPolicy(
-            "TP-1", date(2026, 1, 1), Money("1000", "CRC"), Money("1500", "CRC"), Decimal("50")
-        )
+        policy = TariffPolicy("TP-1", date(2026, 1, 1), Money("1000", "CRC"), Money("1500", "CRC"), Decimal("50"))
         # Mon 2026-11-30 (previous month) and Tue 2026-12-01 share ISO week 49
         prior = AttendanceRecord(
             "AR-P", "SP", "A1", "LAB-1", datetime(2026, 11, 30, 8, 0), datetime(2026, 11, 30, 15, 0)
@@ -323,8 +351,13 @@ class DomainServicesTests(unittest.TestCase):
         shifts = {"SC": Shift("SC", "LAB-1", "A1", TimeSlot(date(2026, 12, 1), time(8, 0), time(13, 0)))}
 
         lines, total_payout, total_excess = svc.consolidate_month(
-            2026, 12, [assistant], [current], policy,
-            shifts_by_id=shifts, prior_week_records=[prior],
+            2026,
+            12,
+            [assistant],
+            [current],
+            policy,
+            shifts_by_id=shifts,
+            prior_week_records=[prior],
         )
 
         self.assertEqual(lines[0].regular_hours, Decimal("3"))
@@ -393,22 +426,40 @@ class DomainServicesTests(unittest.TestCase):
         # Mismatched currency in MonthlyPayrollLine
         with self.assertRaises(InvariantViolationError):
             MonthlyPayrollLine(
-                "A1", "Ana", AssistantCategory.CATEGORY_A,
-                Decimal("4"), Decimal("0"), Decimal("0"),
-                Money("2000", "CRC"), Money("2500", "USD"), Money("8000", "CRC"),
+                "A1",
+                "Ana",
+                AssistantCategory.CATEGORY_A,
+                Decimal("4"),
+                Decimal("0"),
+                Decimal("0"),
+                Money("2000", "CRC"),
+                Money("2500", "USD"),
+                Money("8000", "CRC"),
             )
         # Mismatched total_pay in MonthlyPayrollLine
         with self.assertRaises(InvariantViolationError):
             MonthlyPayrollLine(
-                "A1", "Ana", AssistantCategory.CATEGORY_A,
-                Decimal("4"), Decimal("0"), Decimal("0"),
-                Money("2000", "CRC"), Money("2500", "CRC"), Money("9000", "CRC"),
+                "A1",
+                "Ana",
+                AssistantCategory.CATEGORY_A,
+                Decimal("4"),
+                Decimal("0"),
+                Decimal("0"),
+                Money("2000", "CRC"),
+                Money("2500", "CRC"),
+                Money("9000", "CRC"),
             )
 
         line = MonthlyPayrollLine(
-            "A1", "Ana", AssistantCategory.CATEGORY_A,
-            Decimal("4"), Decimal("0"), Decimal("1"),
-            Money("2000", "CRC"), Money("2500", "CRC"), Money("8000", "CRC"),
+            "A1",
+            "Ana",
+            AssistantCategory.CATEGORY_A,
+            Decimal("4"),
+            Decimal("0"),
+            Decimal("1"),
+            Money("2000", "CRC"),
+            Money("2500", "CRC"),
+            Money("8000", "CRC"),
             student_id="20230001",
         )
         self.assertEqual(line.student_id, "20230001")
@@ -416,18 +467,39 @@ class DomainServicesTests(unittest.TestCase):
         # Duplicate assistant_id in MonthlyClosure
         with self.assertRaises(InvariantViolationError):
             MonthlyClosure(
-                2026, 10, datetime(2026, 11, 1, 8, 0), "C-SUP", policy,
-                (line, line), Money("16000", "CRC"), Decimal("2"), "ref",
+                2026,
+                10,
+                datetime(2026, 11, 1, 8, 0),
+                "C-SUP",
+                policy,
+                (line, line),
+                Money("16000", "CRC"),
+                Decimal("2"),
+                "ref",
             )
         # Mismatched total_payout in MonthlyClosure
         with self.assertRaises(InvariantViolationError):
             MonthlyClosure(
-                2026, 10, datetime(2026, 11, 1, 8, 0), "C-SUP", policy,
-                (line,), Money("7000", "CRC"), Decimal("1"), "ref",
+                2026,
+                10,
+                datetime(2026, 11, 1, 8, 0),
+                "C-SUP",
+                policy,
+                (line,),
+                Money("7000", "CRC"),
+                Decimal("1"),
+                "ref",
             )
         # Mismatched total_excess_hours in MonthlyClosure
         with self.assertRaises(InvariantViolationError):
             MonthlyClosure(
-                2026, 10, datetime(2026, 11, 1, 8, 0), "C-SUP", policy,
-                (line,), Money("8000", "CRC"), Decimal("0"), "ref",
+                2026,
+                10,
+                datetime(2026, 11, 1, 8, 0),
+                "C-SUP",
+                policy,
+                (line,),
+                Money("8000", "CRC"),
+                Decimal("0"),
+                "ref",
             )

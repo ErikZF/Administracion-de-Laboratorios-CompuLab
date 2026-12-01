@@ -83,15 +83,9 @@ class InMemoryShiftRepository:
         return self._items.get(shift_id)
 
     def list_by_lab_and_date(self, lab_id: str, day_date: date) -> list[Shift]:
-        return [
-            s
-            for s in self._items.values()
-            if s.lab_id == lab_id and s.slot.day_date == day_date
-        ]
+        return [s for s in self._items.values() if s.lab_id == lab_id and s.slot.day_date == day_date]
 
-    def list_by_assistant_and_week(
-        self, assistant_id: str, iso_year: int, iso_week: int
-    ) -> list[Shift]:
+    def list_by_assistant_and_week(self, assistant_id: str, iso_year: int, iso_week: int) -> list[Shift]:
         return [
             s
             for s in self._items.values()
@@ -100,11 +94,7 @@ class InMemoryShiftRepository:
 
     def list_scheduled_ended_by(self, moment: datetime) -> list[Shift]:
         return sorted(
-            (
-                s
-                for s in self._items.values()
-                if s.status == ShiftStatus.SCHEDULED and s.slot.end_datetime() <= moment
-            ),
+            (s for s in self._items.values() if s.status == ShiftStatus.SCHEDULED and s.slot.end_datetime() <= moment),
             key=lambda s: (s.slot.end_datetime(), s.shift_id),
         )
 
@@ -143,20 +133,14 @@ class InMemoryReservationRepository:
         return self._items.get(reservation_id)
 
     def list_by_machine_and_date(self, machine_id: str, day_date: date) -> list[Reservation]:
-        return [
-            r
-            for r in self._items.values()
-            if r.machine_id == machine_id and r.slot.day_date == day_date
-        ]
+        return [r for r in self._items.values() if r.machine_id == machine_id and r.slot.day_date == day_date]
 
     def list_by_student(self, student_id: str) -> list[Reservation]:
         return [r for r in self._items.values() if r.student_id == student_id]
 
     def list_active_before(self, cutoff: datetime) -> list[Reservation]:
         return [
-            r
-            for r in self._items.values()
-            if r.status == ReservationStatus.ACTIVE and r.slot.start_datetime() < cutoff
+            r for r in self._items.values() if r.status == ReservationStatus.ACTIVE and r.slot.start_datetime() < cutoff
         ]
 
     def list_all(self) -> list[Reservation]:
@@ -181,11 +165,7 @@ class InMemoryAttendanceRepository:
         return self._items.get(record_id)
 
     def list_by_month(self, year: int, month: int) -> list[AttendanceRecord]:
-        return [
-            r
-            for r in self._items.values()
-            if r.check_in.year == year and r.check_in.month == month
-        ]
+        return [r for r in self._items.values() if r.check_in.year == year and r.check_in.month == month]
 
     def list_by_assistant(self, assistant_id: str) -> list[AttendanceRecord]:
         return [r for r in self._items.values() if r.assistant_id == assistant_id]

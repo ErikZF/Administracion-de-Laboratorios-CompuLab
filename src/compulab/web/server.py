@@ -42,10 +42,7 @@ def main() -> None:
     configure_logging(settings.log_level, settings.log_format)
 
     app = create_app(frontend_dir=args.frontend_dir, settings=settings)
-    print(
-        f"Laboratorios Tec Flask server listening on http://{args.host}:{args.port} "
-        f"(backend: {settings.backend})"
-    )
+    print(f"Laboratorios Tec Flask server listening on http://{args.host}:{args.port} (backend: {settings.backend})")
     app.run(host=args.host, port=args.port, threaded=True, use_reloader=False)
 
 

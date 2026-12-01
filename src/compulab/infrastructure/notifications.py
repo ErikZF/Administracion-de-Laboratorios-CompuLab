@@ -24,9 +24,7 @@ class InMemoryNotificationAdapter:
 
     def notify(self, recipient_id: str, subject: str, body: str) -> None:
         """Record a sent notification."""
-        self._sent.append(
-            SentNotification(recipient_id=recipient_id, subject=subject, body=body)
-        )
+        self._sent.append(SentNotification(recipient_id=recipient_id, subject=subject, body=body))
 
     def list_for_recipient(self, recipient_id: str) -> list[SentNotification]:
         """Return notifications addressed to a specific recipient."""

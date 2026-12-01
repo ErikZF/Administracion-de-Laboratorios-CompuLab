@@ -219,32 +219,19 @@ class SqliteDatabase:
                 """
             )
             for table in ("coordinators", "assistants"):
-                cols = {
-                    row["name"]
-                    for row in self._conn.execute(f"PRAGMA table_info({table})").fetchall()
-                }
+                cols = {row["name"] for row in self._conn.execute(f"PRAGMA table_info({table})").fetchall()}
                 if "email" not in cols:
-                    self._conn.execute(
-                        f"ALTER TABLE {table} ADD COLUMN email TEXT NOT NULL DEFAULT ''"
-                    )
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN email TEXT NOT NULL DEFAULT ''")
             # Files created before the column existed: add it (existing shifts were
             # all stored without the flag, so FALSE is the only value we can assume).
-            shift_cols = {
-                row["name"] for row in self._conn.execute("PRAGMA table_info(shifts)").fetchall()
-            }
+            shift_cols = {row["name"] for row in self._conn.execute("PRAGMA table_info(shifts)").fetchall()}
             if "accepted_outside_availability" not in shift_cols:
                 self._conn.execute(
-                    "ALTER TABLE shifts ADD COLUMN accepted_outside_availability "
-                    "INTEGER NOT NULL DEFAULT 0"
+                    "ALTER TABLE shifts ADD COLUMN accepted_outside_availability INTEGER NOT NULL DEFAULT 0"
                 )
-            closure_cols = {
-                row["name"]
-                for row in self._conn.execute("PRAGMA table_info(monthly_closures)").fetchall()
-            }
+            closure_cols = {row["name"] for row in self._conn.execute("PRAGMA table_info(monthly_closures)").fetchall()}
             if "tariff_policy_id" not in closure_cols:
-                self._conn.execute(
-                    "ALTER TABLE monthly_closures ADD COLUMN tariff_policy_id TEXT"
-                )
+                self._conn.execute("ALTER TABLE monthly_closures ADD COLUMN tariff_policy_id TEXT")
             self._conn.commit()
 
     def ping(self) -> None:
@@ -297,8 +284,7 @@ class SqliteDatabase:
         encoded = json.dumps(value)
         with self._lock:
             self._conn.execute(
-                "INSERT INTO app_meta (key, value) VALUES (?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                "INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (key, encoded),
             )
             self.commit_if_autocommit()
@@ -315,11 +301,7 @@ class SqliteDatabase:
 
     def get_meta_many(self, keys: list[str]) -> dict[str, Any]:
         with self._lock:
-            return {
-                key: value
-                for key in keys
-                if (value := self.get_meta(key, _MISSING)) is not _MISSING
-            }
+            return {key: value for key in keys if (value := self.get_meta(key, _MISSING)) is not _MISSING}
 
     def save_students(self, students: tuple[StudentProfile, ...]) -> None:
         with self._lock:
@@ -327,10 +309,7 @@ class SqliteDatabase:
                 "INSERT INTO students (student_id, full_name, email, active) VALUES (?, ?, ?, ?) "
                 "ON CONFLICT(student_id) DO UPDATE SET full_name = excluded.full_name, "
                 "email = excluded.email, active = excluded.active",
-                [
-                    (s.student_id, s.full_name, s.email, 1 if s.active else 0)
-                    for s in students
-                ],
+                [(s.student_id, s.full_name, s.email, 1 if s.active else 0) for s in students],
             )
             self.commit_if_autocommit()
 
@@ -471,9 +450,7 @@ class SqliteLaboratoryRepository:
 
     def list_all(self) -> list[Laboratory]:
         with self._db.lock:
-            rows = self._db.conn.execute(
-                "SELECT * FROM laboratories ORDER BY rowid"
-            ).fetchall()
+            rows = self._db.conn.execute("SELECT * FROM laboratories ORDER BY rowid").fetchall()
             return [self._from_row(r) for r in rows]
 
     def save(self, laboratory: Laboratory) -> None:
@@ -539,9 +516,7 @@ class SqliteAssistantRepository:
 
     def list_all(self) -> list[Assistant]:
         with self._db.lock:
-            rows = self._db.conn.execute(
-                "SELECT * FROM assistants ORDER BY assistant_id"
-            ).fetchall()
+            rows = self._db.conn.execute("SELECT * FROM assistants ORDER BY assistant_id").fetchall()
             return [self._from_row(r) for r in rows]
 
     def save(self, assistant: Assistant) -> None:
@@ -617,9 +592,7 @@ class SqliteShiftRepository:
             ).fetchall()
             return [self._from_row(r) for r in rows]
 
-    def list_by_assistant_and_week(
-        self, assistant_id: str, iso_year: int, iso_week: int
-    ) -> list[Shift]:
+    def list_by_assistant_and_week(self, assistant_id: str, iso_year: int, iso_week: int) -> list[Shift]:
         with self._db.lock:
             rows = self._db.conn.execute(
                 "SELECT * FROM shifts WHERE assistant_id = ? ORDER BY day_date, start_time",
@@ -635,8 +608,7 @@ class SqliteShiftRepository:
     def list_scheduled_ended_by(self, moment: datetime) -> list[Shift]:
         with self._db.lock:
             rows = self._db.conn.execute(
-                "SELECT * FROM shifts WHERE status = ? AND day_date <= ? "
-                "ORDER BY day_date, end_time, shift_id",
+                "SELECT * FROM shifts WHERE status = ? AND day_date <= ? ORDER BY day_date, end_time, shift_id",
                 (ShiftStatus.SCHEDULED.value, moment.date().isoformat()),
             ).fetchall()
         shifts = [self._from_row(r) for r in rows]
@@ -791,11 +763,7 @@ class SqliteReservationRepository:
                 "SELECT * FROM reservations WHERE status = ?",
                 (ReservationStatus.ACTIVE.value,),
             ).fetchall()
-            return [
-                res
-                for res in (self._from_row(r) for r in rows)
-                if res.slot.start_datetime() < cutoff
-            ]
+            return [res for res in (self._from_row(r) for r in rows) if res.slot.start_datetime() < cutoff]
 
     def list_all(self) -> list[Reservation]:
         with self._db.lock:
@@ -828,9 +796,7 @@ class SqliteReservationRepository:
             except sqlite3.IntegrityError as exc:
                 msg = str(exc)
                 if "UNIQUE" in msg or "PRIMARY KEY" in msg:
-                    raise StateConflictError(
-                        f"Reservation {reservation.reservation_id} already exists."
-                    ) from exc
+                    raise StateConflictError(f"Reservation {reservation.reservation_id} already exists.") from exc
                 raise InvariantViolationError(f"Reservation integrity error: {msg}") from exc
             self._db.commit_if_autocommit()
 
@@ -875,9 +841,7 @@ class SqliteAttendanceRepository:
             assistant_id=row["assistant_id"],
             lab_id=row["lab_id"],
             check_in=datetime.fromisoformat(row["check_in"]),
-            check_out=datetime.fromisoformat(row["check_out"])
-            if row["check_out"]
-            else None,
+            check_out=datetime.fromisoformat(row["check_out"]) if row["check_out"] else None,
         )
 
     def get_by_id(self, record_id: str) -> AttendanceRecord | None:
@@ -918,17 +882,13 @@ class SqliteAttendanceRepository:
                         record.assistant_id,
                         record.lab_id,
                         record.check_in.isoformat(timespec="seconds"),
-                        record.check_out.isoformat(timespec="seconds")
-                        if record.check_out
-                        else None,
+                        record.check_out.isoformat(timespec="seconds") if record.check_out else None,
                     ),
                 )
             except sqlite3.IntegrityError as exc:
                 msg = str(exc)
                 if "UNIQUE" in msg or "PRIMARY KEY" in msg:
-                    raise StateConflictError(
-                        f"Attendance record {record.record_id} already exists."
-                    ) from exc
+                    raise StateConflictError(f"Attendance record {record.record_id} already exists.") from exc
                 raise InvariantViolationError(f"Attendance integrity error: {msg}") from exc
             self._db.commit_if_autocommit()
 
@@ -946,9 +906,7 @@ class SqliteAttendanceRepository:
                     record.assistant_id,
                     record.lab_id,
                     record.check_in.isoformat(timespec="seconds"),
-                    record.check_out.isoformat(timespec="seconds")
-                    if record.check_out
-                    else None,
+                    record.check_out.isoformat(timespec="seconds") if record.check_out else None,
                 ),
             )
             self._db.commit_if_autocommit()
@@ -974,8 +932,7 @@ class SqliteTariffPolicyRepository:
     def get_effective_for(self, target_date: date) -> TariffPolicy | None:
         with self._db.lock:
             row = self._db.conn.execute(
-                "SELECT * FROM tariff_policies WHERE effective_from <= ? "
-                "ORDER BY effective_from DESC LIMIT 1",
+                "SELECT * FROM tariff_policies WHERE effective_from <= ? ORDER BY effective_from DESC LIMIT 1",
                 (target_date.isoformat(),),
             ).fetchone()
             return self._from_row(row) if row else None
@@ -1076,16 +1033,12 @@ class SqliteMonthlyClosureRepository:
                 regular_hours=Decimal(line["regular_hours"]),
                 surcharge_hours=Decimal(line["surcharge_hours"]),
                 unpaid_excess_hours=Decimal(line["unpaid_excess_hours"]),
-                base_rate=Money(
-                    Decimal(line["base_rate"]["amount"]), line["base_rate"]["currency"]
-                ),
+                base_rate=Money(Decimal(line["base_rate"]["amount"]), line["base_rate"]["currency"]),
                 surcharge_rate=Money(
                     Decimal(line["surcharge_rate"]["amount"]),
                     line["surcharge_rate"]["currency"],
                 ),
-                total_pay=Money(
-                    Decimal(line["total_pay"]["amount"]), line["total_pay"]["currency"]
-                ),
+                total_pay=Money(Decimal(line["total_pay"]["amount"]), line["total_pay"]["currency"]),
                 student_id=line.get("student_id", ""),
             )
             for line in d["lines"]
@@ -1097,9 +1050,7 @@ class SqliteMonthlyClosureRepository:
             closed_by=d["closed_by"],
             tariff_policy=policy,
             lines=lines,
-            total_payout=Money(
-                Decimal(d["total_payout"]["amount"]), d["total_payout"]["currency"]
-            ),
+            total_payout=Money(Decimal(d["total_payout"]["amount"]), d["total_payout"]["currency"]),
             total_excess_hours=Decimal(d["total_excess_hours"]),
             export_reference=d["export_reference"],
         )
@@ -1117,8 +1068,7 @@ class SqliteMonthlyClosureRepository:
         with self._db.lock:
             try:
                 self._db.conn.execute(
-                    "INSERT INTO monthly_closures (year, month, tariff_policy_id, payload_json) "
-                    "VALUES (?, ?, ?, ?)",
+                    "INSERT INTO monthly_closures (year, month, tariff_policy_id, payload_json) VALUES (?, ?, ?, ?)",
                     (closure.year, closure.month, closure.tariff_policy.policy_id, payload),
                 )
             except sqlite3.IntegrityError as exc:
@@ -1140,8 +1090,7 @@ class SqliteNotificationAdapter:
     def notify(self, recipient_id: str, subject: str, body: str) -> None:
         with self._db.lock:
             self._db.conn.execute(
-                "INSERT INTO notifications (recipient_id, subject, body, created_at) "
-                "VALUES (?, ?, ?, ?)",
+                "INSERT INTO notifications (recipient_id, subject, body, created_at) VALUES (?, ?, ?, ?)",
                 (recipient_id, subject, body, datetime.now().isoformat(timespec="seconds")),
             )
             self._db.commit_if_autocommit()
@@ -1149,9 +1098,7 @@ class SqliteNotificationAdapter:
     @property
     def sent(self) -> list[SentNotification]:
         with self._db.lock:
-            rows = self._db.conn.execute(
-                "SELECT recipient_id, subject, body FROM notifications ORDER BY id"
-            ).fetchall()
+            rows = self._db.conn.execute("SELECT recipient_id, subject, body FROM notifications ORDER BY id").fetchall()
             return [
                 SentNotification(
                     recipient_id=row["recipient_id"],
@@ -1164,8 +1111,7 @@ class SqliteNotificationAdapter:
     def list_for_recipient(self, recipient_id: str) -> list[SentNotification]:
         with self._db.lock:
             rows = self._db.conn.execute(
-                "SELECT recipient_id, subject, body FROM notifications "
-                "WHERE recipient_id = ? ORDER BY id",
+                "SELECT recipient_id, subject, body FROM notifications WHERE recipient_id = ? ORDER BY id",
                 (recipient_id,),
             ).fetchall()
             return [

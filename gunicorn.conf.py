@@ -19,8 +19,8 @@ def _int(name: str, default: int) -> int:
     return int(raw) if raw else default
 
 
-_uses_postgres = os.environ.get("COMPULAB_DATABASE_URL", "").strip().lower().startswith(
-    ("postgresql://", "postgres://")
+_uses_postgres = (
+    os.environ.get("COMPULAB_DATABASE_URL", "").strip().lower().startswith(("postgresql://", "postgres://"))
 )
 
 bind = os.environ.get("GUNICORN_BIND", f"0.0.0.0:{_int('PORT', 8000)}")
@@ -45,9 +45,7 @@ worker_tmp_dir = "/dev/shm" if os.path.isdir("/dev/shm") else None
 accesslog = "-"
 errorlog = "-"
 loglevel = os.environ.get("COMPULAB_LOG_LEVEL", "info").lower()
-access_log_format = (
-    '%(h)s "%(r)s" %(s)s %(B)s %(M)sms req_id=%({x-request-id}o)s ua="%(a)s"'
-)
+access_log_format = '%(h)s "%(r)s" %(s)s %(B)s %(M)sms req_id=%({x-request-id}o)s ua="%(a)s"'
 # Trust X-Forwarded-* only from these addresses (the TEC reverse proxy).
 forwarded_allow_ips = os.environ.get("FORWARDED_ALLOW_IPS", "127.0.0.1")
 proxy_allow_ips = forwarded_allow_ips
