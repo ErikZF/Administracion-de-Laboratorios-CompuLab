@@ -231,7 +231,10 @@ export function AssistantView({
     if (pendingAction) return;
     setPendingAction(true);
     try {
-      await apiClient.checkinReservation({ reservation_id: reservationId });
+      await apiClient.checkinReservation({
+        reservation_id: reservationId,
+        actor_id: assistantId,
+      });
       await onRefresh();
       onToast(t("asst.toast.arrivalConfirmed"), { kind: "success" });
     } catch (err) {
@@ -248,7 +251,10 @@ export function AssistantView({
     if (pendingAction) return;
     setPendingAction(true);
     try {
-      await apiClient.completeReservation({ reservation_id: reservationId });
+      await apiClient.completeReservation({
+        reservation_id: reservationId,
+        actor_id: assistantId,
+      });
       await onRefresh();
       onToast(t("student.toast.completed"), { kind: "success" });
     } catch (err) {

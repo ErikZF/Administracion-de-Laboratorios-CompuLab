@@ -5,6 +5,7 @@ import { useLanguage } from "../i18n/LanguageContext";
 import type { TranslateFn } from "../i18n/translations";
 import type { ClosureDTO, StateSnapshotResponse } from "../types/api";
 import {
+  formatCRC,
   getLabCampusLabel,
   getLabDisplayName,
 } from "../utils/format";
@@ -167,11 +168,15 @@ export function SupportView({
     getPreviousMonthPeriod(data.clock_date)
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDownloadingCsv, setIsDownloadingCsv] = useState(false);
   const [submittedInvalid, setSubmittedInvalid] = useState(false);
+  const [confirmModalOpen, setConfirmModalOpen] = useState(false);
+  const [confirmChecked, setConfirmChecked] = useState(false);
 
   const labs = data.labs || [];
   const closures = data.closures || [];
   const metrics = data.metrics;
+  const tariffPolicy = data.tariff_policy ?? null;
   const coordinators = useMemo(
     () =>
       [...(data.coordinators || [])].sort((a, b) => {
@@ -218,7 +223,48 @@ export function SupportView({
     isoWeek
   ).padStart(2, "0")}`;
 
-  const handleCloseMonth = async (e: React.FormEvent) => {
+  const estimatedPreview = useMemo(() => {
+    if (!validation.parsed) {
+      return { regularHours: 0, surchargeHours: 0, estimatedPay: 0, recordCount: 0 };
+    }
+    const periodPrefix = validation.parsed.period;
+    const assistantMap = new Map(
+      (data.assistants || []).map((a) => [a.assistant_id, a])
+    );
+    const records = (data.attendance_records || []).filter(
+      (r) => r.is_closed && String(r.check_in || "").slice(0, 7) === periodPrefix
+    );
+    let regularHours = 0;
+    let surchargeHours = 0;
+    let estimatedPay = 0;
+    for (const rec of records) {
+      const hrs = Number(rec.worked_hours || 0);
+      const asst = assistantMap.get(rec.assistant_id);
+      const baseRate = tariffPolicy
+        ? asst?.category === "A"
+          ? Number(tariffPolicy.rate_cat_a || 0)
+          : Number(tariffPolicy.rate_cat_b || 0)
+        : 0;
+      const surchargeMult = tariffPolicy
+        ? 1 + Number(tariffPolicy.surcharge_percent || 0) / 100
+        : 1.25;
+      if (rec.qualifies_for_surcharge) {
+        surchargeHours += hrs;
+        estimatedPay += hrs * baseRate * surchargeMult;
+      } else {
+        regularHours += hrs;
+        estimatedPay += hrs * baseRate;
+      }
+    }
+    return {
+      regularHours,
+      surchargeHours,
+      estimatedPay,
+      recordCount: records.length,
+    };
+  }, [data.attendance_records, data.assistants, tariffPolicy, validation.parsed]);
+
+  const handleCloseMonth = (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
 
@@ -227,6 +273,14 @@ export function SupportView({
       return;
     }
 
+    setConfirmChecked(false);
+    setConfirmModalOpen(true);
+  };
+
+  const executeCloseMonth = async () => {
+    if (isSubmitting || !confirmChecked || !validation.canClose || !validation.parsed) {
+      return;
+    }
     setIsSubmitting(true);
     try {
       const response = await apiClient.closeMonth({
@@ -235,6 +289,8 @@ export function SupportView({
         coordinator_id: selectedCoordinatorId,
       });
       setIsSubmitting(false);
+      setConfirmModalOpen(false);
+      setConfirmChecked(false);
       await onRefresh();
       const totalHours = response?.closure
         ? response.closure.lines.reduce(
@@ -245,8 +301,14 @@ export function SupportView({
             0
           )
         : null;
-      const totalStr =
-        totalHours !== null ? ` · ${totalHours.toFixed(2)} h` : "";
+      const totalPayout =
+        response?.closure && typeof response.closure.total_payout === "number"
+          ? formatCRC(response.closure.total_payout)
+          : null;
+      const parts: string[] = [];
+      if (totalHours !== null) parts.push(`${totalHours.toFixed(2)} h`);
+      if (totalPayout !== null) parts.push(totalPayout);
+      const totalStr = parts.length > 0 ? ` · ${parts.join(" · ")}` : "";
       onToast(
         t("sup.toast.closed", {
           period: validation.parsed.period,
@@ -256,10 +318,30 @@ export function SupportView({
       );
     } catch (err) {
       setIsSubmitting(false);
+      setConfirmModalOpen(false);
       onToast(
         err instanceof Error ? err.message : t("sup.toast.closeError"),
         { kind: "error" }
       );
+    }
+  };
+
+  const handleDownloadCsv = async (closure: ClosureDTO) => {
+    if (isDownloadingCsv) return;
+    setIsDownloadingCsv(true);
+    try {
+      await apiClient.downloadPayrollExport(
+        closure.year,
+        closure.month,
+        closure.filename
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : t("sup.toast.exportError"),
+        { kind: "error" }
+      );
+    } finally {
+      setIsDownloadingCsv(false);
     }
   };
 
@@ -367,47 +449,50 @@ export function SupportView({
                 <th className="is-num">{t("sup.table.regularHours")}</th>
                 <th className="is-num">{t("sup.table.surchargeHours")}</th>
                 <th className="is-num">{t("sup.table.unpaidExcess")}</th>
-                <th className="is-num">{t("sup.table.total")}</th>
+                <th className="is-num">{t("sup.table.baseRate")}</th>
+                <th className="is-num">{t("sup.table.surchargeRate")}</th>
+                <th className="is-num">{t("sup.table.totalPay")}</th>
               </tr>
             </thead>
-              <tbody>
+            <tbody>
               {lines.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="ops-empty">
+                  <td colSpan={8} className="ops-empty">
                     {t("sup.noAttendancePeriod")}
                   </td>
                 </tr>
               ) : (
-                lines.map((line) => {
-                  const totalHours =
-                    Number(line.regular_hours || 0) +
-                    Number(line.surcharge_hours || 0);
-                  return (
-                    <tr key={line.assistant_id}>
-                      <td>
-                        <div className="ops-cell-primary">
-                          {line.assistant_name}
-                        </div>
-                        <div className="ops-cell-sub">{line.assistant_id}</div>
-                      </td>
-                      <td>
-                        <span className="ops-tag">Cat. {line.category}</span>
-                      </td>
-                      <td className="is-num">
-                        {Number(line.regular_hours || 0).toFixed(2)} h
-                      </td>
-                      <td className="is-num">
-                        {Number(line.surcharge_hours || 0).toFixed(2)} h
-                      </td>
-                      <td className="is-num">
-                        {Number(line.unpaid_excess_hours || 0).toFixed(2)} h
-                      </td>
-                      <td className="is-num ops-cell-primary">
-                        {totalHours.toFixed(2)} h
-                      </td>
-                    </tr>
-                  );
-                })
+                lines.map((line) => (
+                  <tr key={line.assistant_id}>
+                    <td>
+                      <div className="ops-cell-primary">
+                        {line.assistant_name}
+                      </div>
+                      <div className="ops-cell-sub">{line.assistant_id}</div>
+                    </td>
+                    <td>
+                      <span className="ops-tag">Cat. {line.category}</span>
+                    </td>
+                    <td className="is-num">
+                      {Number(line.regular_hours || 0).toFixed(2)} h
+                    </td>
+                    <td className="is-num">
+                      {Number(line.surcharge_hours || 0).toFixed(2)} h
+                    </td>
+                    <td className="is-num">
+                      {Number(line.unpaid_excess_hours || 0).toFixed(2)} h
+                    </td>
+                    <td className="is-num mono">
+                      {formatCRC(line.base_rate)}/h
+                    </td>
+                    <td className="is-num mono">
+                      {formatCRC(line.surcharge_rate)}/h
+                    </td>
+                    <td className="is-num ops-cell-primary mono">
+                      {formatCRC(line.total_pay)}
+                    </td>
+                  </tr>
+                ))
               )}
             </tbody>
             <tfoot>
@@ -418,8 +503,11 @@ export function SupportView({
                 <td className="is-num">
                   {Number(closure.total_excess_hours || 0).toFixed(2)} h
                 </td>
-                <td className="is-num">
-                  {(totalRegular + totalSurcharge).toFixed(2)} h
+                <td colSpan={2} className="is-num">
+                  {t("sup.grandTotalPayout")}
+                </td>
+                <td className="is-num ops-cell-primary mono">
+                  {formatCRC(closure.total_payout)}
                 </td>
               </tr>
             </tfoot>
@@ -431,10 +519,6 @@ export function SupportView({
 
   const renderExportArea = (closure: ClosureDTO | null) => {
     if (!closure) return null;
-    const exportUrl = apiClient.getPayrollExportUrl(
-      closure.year,
-      closure.month
-    );
     const csvContent =
       typeof closure.csv_content === "string" && closure.csv_content.length > 0
         ? closure.csv_content
@@ -447,18 +531,18 @@ export function SupportView({
           <span className="ops-tag is-accent">{closure.period}</span>
         </div>
 
-        <a
+        <button
+          type="button"
           className="btn-cta-secondary"
+          disabled={isDownloadingCsv}
           style={{
             display: "inline-flex",
             alignItems: "center",
             justifyContent: "center",
             gap: "0.45rem",
             width: "100%",
-            textDecoration: "none",
           }}
-          href={exportUrl}
-          download={closure.filename}
+          onClick={() => void handleDownloadCsv(closure)}
         >
           <svg
             width="16"
@@ -476,7 +560,7 @@ export function SupportView({
             <line x1="12" y1="15" x2="12" y2="3" />
           </svg>
           <span>{t("sup.downloadCsv")}</span>
-        </a>
+        </button>
 
         <details className="ops-disclosure-inline">
           <summary>{t("sup.previewCsv")}</summary>
@@ -731,13 +815,76 @@ export function SupportView({
                   <span className="apple-heading-muted">{payrollSub}</span>
                 </div>
 
+                {/* Tariff Policy Card */}
+                <section
+                  id="support-tariff-card"
+                  className="apple-info-card"
+                  aria-label={t("sup.tariffTitle")}
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "0.75rem",
+                    padding: "1rem 1.15rem",
+                  }}
+                >
+                  <div className="ops-band-head">
+                    <span className="ops-cell-primary">
+                      {t("sup.tariffTitle")}
+                    </span>
+                    {tariffPolicy && (
+                      <span className="ops-tag">
+                        {tariffPolicy.policy_id} · {t("sup.tariffEffective")}{" "}
+                        {tariffPolicy.effective_from}
+                      </span>
+                    )}
+                  </div>
+                  {tariffPolicy ? (
+                    <div className="ops-metric-bar" style={{ margin: 0 }}>
+                      <div className="ops-metric-cell">
+                        <span className="ops-metric-label">
+                          {t("sup.tariffCatA")}
+                        </span>
+                        <span className="ops-metric-val mono">
+                          {formatCRC(tariffPolicy.rate_cat_a)}/h
+                        </span>
+                      </div>
+                      <div className="ops-metric-cell">
+                        <span className="ops-metric-label">
+                          {t("sup.tariffCatB")}
+                        </span>
+                        <span className="ops-metric-val mono">
+                          {formatCRC(tariffPolicy.rate_cat_b)}/h
+                        </span>
+                      </div>
+                      <div className="ops-metric-cell">
+                        <span className="ops-metric-label">
+                          {t("sup.tariffSurcharge")}
+                        </span>
+                        <span className="ops-metric-val mono">
+                          +{Number(tariffPolicy.surcharge_percent || 0).toFixed(0)}%
+                        </span>
+                      </div>
+                      <div className="ops-metric-cell">
+                        <span className="ops-metric-label">
+                          {t("sup.tariffCurrency")}
+                        </span>
+                        <span className="ops-metric-val mono">
+                          {tariffPolicy.currency || "CRC"}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="ops-hint">{t("sup.noTariff")}</div>
+                  )}
+                </section>
+
                 {/* Clean Closure Form */}
                 <form
                   id="support-close-form"
                   className="ops-form"
                   style={{ gap: "1.15rem" }}
                   noValidate
-                  onSubmit={(e) => void handleCloseMonth(e)}
+                  onSubmit={handleCloseMonth}
                 >
                   <div className="ops-field-row">
                     <div className="ops-field">
@@ -787,6 +934,62 @@ export function SupportView({
                     </div>
                   </div>
 
+                  {!validation.existingClosure && validation.parsed && (
+                    <section
+                      id="support-payout-preview"
+                      className="apple-info-card"
+                      aria-label={t("sup.previewTitle")}
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "0.65rem",
+                        padding: "0.95rem 1.15rem",
+                      }}
+                    >
+                      <div className="ops-band-head">
+                        <div>
+                          <div className="ops-cell-primary">
+                            {t("sup.previewTitle")}
+                          </div>
+                          <div className="ops-hint">
+                            {t("sup.previewDesc", {
+                              period: validation.parsed.period,
+                            })}
+                          </div>
+                        </div>
+                        <span className="ops-tag is-accent">
+                          {t("sup.previewBadge")}
+                        </span>
+                      </div>
+                      <div className="ops-metric-bar" style={{ margin: 0 }}>
+                        <div className="ops-metric-cell">
+                          <span className="ops-metric-label">
+                            {t("sup.previewRegular")}
+                          </span>
+                          <span className="ops-metric-val mono">
+                            {estimatedPreview.regularHours.toFixed(2)} h
+                          </span>
+                        </div>
+                        <div className="ops-metric-cell">
+                          <span className="ops-metric-label">
+                            {t("sup.previewSurcharge")}
+                          </span>
+                          <span className="ops-metric-val mono">
+                            {estimatedPreview.surchargeHours.toFixed(2)} h
+                          </span>
+                        </div>
+                        <div className="ops-metric-cell">
+                          <span className="ops-metric-label">
+                            {t("sup.previewEstimatedPay")}
+                          </span>
+                          <span className="ops-metric-val mono">
+                            {formatCRC(estimatedPreview.estimatedPay)}
+                          </span>
+                        </div>
+                      </div>
+                    </section>
+                  )}
+
                   {!validation.canClose && (
                     <div
                       id="support-validation"
@@ -835,6 +1038,152 @@ export function SupportView({
           )}
         </section>
       </div>
+
+      {confirmModalOpen && validation.parsed && (
+        <div
+          id="close-month-confirm-modal"
+          className="cmd-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="close-confirm-title"
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !isSubmitting) {
+              setConfirmModalOpen(false);
+            }
+          }}
+        >
+          <div
+            className="cmd-backdrop"
+            onClick={() => {
+              if (!isSubmitting) setConfirmModalOpen(false);
+            }}
+          />
+          <div
+            className="info-modal"
+            style={{
+              maxWidth: "480px",
+              borderTop: "4px solid #dc2626",
+            }}
+          >
+            <div className="info-modal-head">
+              <h2
+                id="close-confirm-title"
+                style={{ color: "#dc2626", margin: 0 }}
+              >
+                {t("sup.confirmModal.title")}
+              </h2>
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                disabled={isSubmitting}
+                onClick={() => setConfirmModalOpen(false)}
+                aria-label={t("common.close")}
+              >
+                {t("common.close")}
+              </button>
+            </div>
+            <div
+              className="info-modal-body"
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "1rem",
+              }}
+            >
+              <p style={{ margin: 0 }}>
+                {t("sup.confirmModal.desc", {
+                  period: validation.parsed.period,
+                })}
+              </p>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: "0.75rem",
+                  padding: "0.85rem",
+                  borderRadius: "8px",
+                  background: "rgba(220, 38, 38, 0.06)",
+                  border: "1px solid rgba(220, 38, 38, 0.25)",
+                }}
+              >
+                <div>
+                  <div className="ops-metric-label">
+                    {t("sup.confirmModal.period")}
+                  </div>
+                  <div className="ops-cell-primary mono">
+                    {validation.parsed.period}
+                  </div>
+                </div>
+                <div>
+                  <div className="ops-metric-label">
+                    {t("sup.confirmModal.estimatedPayout")}
+                  </div>
+                  <div className="ops-cell-primary mono">
+                    {formatCRC(estimatedPreview.estimatedPay)}
+                  </div>
+                </div>
+              </div>
+
+              <label
+                htmlFor="close-confirm-checkbox"
+                className="ops-check-row"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "0.6rem",
+                  cursor: "pointer",
+                  fontWeight: 500,
+                }}
+              >
+                <input
+                  id="close-confirm-checkbox"
+                  type="checkbox"
+                  checked={confirmChecked}
+                  disabled={isSubmitting}
+                  onChange={(e) => setConfirmChecked(e.target.checked)}
+                />
+                <span>{t("sup.confirmModal.checkbox")}</span>
+              </label>
+
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "flex-end",
+                  gap: "0.65rem",
+                  marginTop: "0.25rem",
+                }}
+              >
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  disabled={isSubmitting}
+                  onClick={() => setConfirmModalOpen(false)}
+                >
+                  {t("sup.confirmModal.cancel")}
+                </button>
+                <button
+                  type="button"
+                  id="btn-confirm-close-month"
+                  className="btn-cta-primary"
+                  disabled={!confirmChecked || isSubmitting}
+                  style={{
+                    backgroundColor:
+                      confirmChecked && !isSubmitting ? "#dc2626" : undefined,
+                    borderColor:
+                      confirmChecked && !isSubmitting ? "#dc2626" : undefined,
+                  }}
+                  onClick={() => void executeCloseMonth()}
+                >
+                  {isSubmitting
+                    ? t("sup.closingBtn")
+                    : t("sup.confirmModal.confirm")}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

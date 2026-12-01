@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apiClient } from "./api/client";
+import { apiClient, setAuthToken, setUnauthorizedHandler } from "./api/client";
 import { LabRulesModal, MyBookingsModal } from "./components/Modals";
 import { ToastRegion, useToasts } from "./components/ToastRegion";
 import { Topbar } from "./components/Topbar";
@@ -24,6 +24,7 @@ const ROLE_IDS = new Set<string>(ROLES.map((r) => r.id));
 interface AuthSession {
   role: RoleId;
   personaId: string;
+  token: string;
 }
 
 function loadInitialAuth(): AuthSession | null {
@@ -36,9 +37,15 @@ function loadInitialAuth(): AuthSession | null {
       typeof parsed.role === "string" &&
       ROLE_IDS.has(parsed.role) &&
       typeof parsed.personaId === "string" &&
-      parsed.personaId.trim().length > 0
+      parsed.personaId.trim().length > 0 &&
+      typeof parsed.token === "string" &&
+      parsed.token.trim().length > 0
     ) {
-      return { role: parsed.role as RoleId, personaId: parsed.personaId };
+      return {
+        role: parsed.role as RoleId,
+        personaId: parsed.personaId,
+        token: parsed.token,
+      };
     }
   } catch {
     // Ignore storage access or JSON parse failures.
@@ -83,25 +90,45 @@ function getInitialTheme(): "light" | "dark" {
     : "light";
 }
 
+const TITLE_BY_ROLE: Record<"en" | "es", Record<RoleId | "login", string>> = {
+  es: {
+    login: "CompuLab — Iniciar sesión",
+    student: "CompuLab — Estudiante",
+    assistant: "CompuLab — Asistente",
+    coordinator: "CompuLab — Coordinación de Laboratorio",
+    support: "CompuLab — Coordinación de Soporte",
+  },
+  en: {
+    login: "CompuLab — Sign in",
+    student: "CompuLab — Student",
+    assistant: "CompuLab — Assistant",
+    coordinator: "CompuLab — Lab Coordination",
+    support: "CompuLab — Support Coordination",
+  },
+};
+
 export function App() {
-  const { t } = useLanguage();
+  const { lang, t } = useLanguage();
+  const [auth, setAuth] = useState<AuthSession | null>(() => {
+    const initial = loadInitialAuth();
+    setAuthToken(initial?.token ?? null);
+    return initial;
+  });
   const [data, setData] = useState<StateSnapshotResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => Boolean(auth));
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [auth, setAuth] = useState<AuthSession | null>(loadInitialAuth);
   const [activeRole, setActiveRole] = useState<RoleId>(() =>
-    loadInitialRole(loadInitialAuth())
+    loadInitialRole(auth)
   );
   const [selectedLabId, setSelectedLabId] = useState<string | null>(null);
   const [selectedPersonaByRole, setSelectedPersonaByRole] = useState<
     Record<RoleId, string>
   >(() => {
-    const initialAuth = loadInitialAuth();
-    if (initialAuth) {
+    if (auth) {
       return {
         ...DEFAULT_PERSONA_BY_ROLE,
-        [initialAuth.role]: initialAuth.personaId,
+        [auth.role]: auth.personaId,
       };
     }
     return { ...DEFAULT_PERSONA_BY_ROLE };
@@ -112,6 +139,12 @@ export function App() {
   const [myBookingsOpen, setMyBookingsOpen] = useState(false);
 
   const { toasts, showToast, dismissToast } = useToasts();
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    const key = auth ? activeRole : "login";
+    document.title = TITLE_BY_ROLE[lang][key];
+  }, [auth, activeRole, lang]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -152,9 +185,30 @@ export function App() {
     }
   }, [refreshState]);
 
+  const handleLogout = useCallback(() => {
+    setAuthToken(null);
+    setAuth(null);
+    setData(null);
+    setLoadError(null);
+    setLoading(false);
+    setLabRulesOpen(false);
+    setMyBookingsOpen(false);
+    persistAuth(null);
+  }, []);
+
   useEffect(() => {
-    void loadInitialState();
-  }, [loadInitialState]);
+    setUnauthorizedHandler(handleLogout);
+    return () => setUnauthorizedHandler(null);
+  }, [handleLogout]);
+
+  useEffect(() => {
+    setAuthToken(auth?.token ?? null);
+    if (auth?.token) {
+      void loadInitialState();
+    } else {
+      setLoading(false);
+    }
+  }, [auth?.token, loadInitialState]);
 
   useEffect(() => {
     if (!auth) return;
@@ -169,28 +223,25 @@ export function App() {
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [auth, labRulesOpen, myBookingsOpen]);
 
-  const handleLogin = useCallback((role: RoleId, personaId: string) => {
-    const session: AuthSession = { role, personaId };
-    setAuth(session);
-    setActiveRole(role);
-    setSelectedPersonaByRole((prev) => ({
-      ...prev,
-      [role]: personaId,
-    }));
-    persistAuth(session);
-    try {
-      localStorage.setItem(STORAGE_ROLE_KEY, role);
-    } catch {
-      // Ignore storage access failures.
-    }
-  }, []);
-
-  const handleLogout = useCallback(() => {
-    setAuth(null);
-    setLabRulesOpen(false);
-    setMyBookingsOpen(false);
-    persistAuth(null);
-  }, []);
+  const handleLogin = useCallback(
+    (role: RoleId, personaId: string, token: string) => {
+      const session: AuthSession = { role, personaId, token };
+      setAuthToken(token);
+      setAuth(session);
+      setActiveRole(role);
+      setSelectedPersonaByRole((prev) => ({
+        ...prev,
+        [role]: personaId,
+      }));
+      persistAuth(session);
+      try {
+        localStorage.setItem(STORAGE_ROLE_KEY, role);
+      } catch {
+        // Ignore storage access failures.
+      }
+    },
+    []
+  );
 
   const selectedPersonaId = resolveSelectedPersonaId(
     data,

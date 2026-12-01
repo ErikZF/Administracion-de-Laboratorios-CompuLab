@@ -1,7 +1,4 @@
 import {
-  COORD_TAB_LABELS_BY_LANG,
-  LAB_CAMPUS_LABELS_BY_LANG,
-  LAB_ROOM_LABELS_BY_LANG,
   SHORT_WEEKDAYS_SUNDAY_FIRST,
   type Language,
   type TranslateFn,
@@ -11,29 +8,26 @@ import type { RoleId, StateSnapshotResponse } from "../types/api";
 
 export function getLabDisplayName(
   labId: string,
-  lang: Language,
+  _lang?: Language,
   fallbackName?: string
 ): string {
-  return COORD_TAB_LABELS_BY_LANG[lang]?.[labId] || fallbackName || labId;
+  return fallbackName || labId;
 }
 
 export function getLabCampusLabel(
-  labId: string,
-  lang: Language,
+  _labId: string,
+  _lang?: Language,
   fallbackCampus?: string
 ): string {
-  return LAB_CAMPUS_LABELS_BY_LANG[lang]?.[labId] || fallbackCampus || "";
+  return fallbackCampus || "";
 }
 
 export function getLabFullLabel(
   labId: string,
-  lang: Language,
+  _lang?: Language,
   fallbackName?: string,
   fallbackCampus?: string
 ): string {
-  if (LAB_ROOM_LABELS_BY_LANG[lang]?.[labId]) {
-    return LAB_ROOM_LABELS_BY_LANG[lang][labId];
-  }
   const name = fallbackName || labId;
   return fallbackCampus ? `${fallbackCampus} • ${name}` : name;
 }

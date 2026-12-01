@@ -1,6 +1,6 @@
 /**
  * Authoritative CompuLab API & Domain TypeScript Contracts.
- * Must stay in sync with contracts/api-contract.md.
+ * Must stay in sync with contracts/api-contract.md and contracts/types.ts.
  */
 
 // ============================================================================
@@ -48,6 +48,7 @@ export type IsoWeekTuple = [number, number];
 export type ApiErrorCode =
   | "INVALID_REQUEST"
   | "INVARIANT_VIOLATION"
+  | "UNAUTHORIZED"
   | "AUTHENTICATION_FAILED"
   | "AUTHORIZATION_ERROR"
   | "NOT_FOUND"
@@ -63,6 +64,7 @@ export type ApiErrorCode =
   | "ATTENDANCE_TOO_SHORT"
   | "CLOCK_NOT_SIMULATED"
   | "DOMAIN_ERROR"
+  | "INTERNAL_ERROR"
   | "INVALID_RESPONSE"
   // Client-side only codes (never sent by the backend):
   | "NETWORK_ERROR"
@@ -181,6 +183,15 @@ export interface AttendanceRecordDTO {
   iso_week: IsoWeekTuple;
 }
 
+export interface TariffPolicyDTO {
+  policy_id: string;
+  effective_from: IsoDateString;
+  rate_cat_a: number;
+  rate_cat_b: number;
+  surcharge_percent: number;
+  currency: string;
+}
+
 export interface PayrollLineDTO {
   assistant_id: string;
   assistant_name: string;
@@ -188,6 +199,10 @@ export interface PayrollLineDTO {
   regular_hours: number;
   surcharge_hours: number;
   unpaid_excess_hours: number;
+  base_rate: number;
+  surcharge_rate: number;
+  total_pay: number;
+  currency: string;
 }
 
 export interface ClosureDTO {
@@ -196,6 +211,9 @@ export interface ClosureDTO {
   period: string; // "YYYY-MM"
   closed_at: IsoDateTimeString;
   closed_by: string;
+  tariff_policy_id: string;
+  total_payout: number;
+  currency: string;
   total_excess_hours: number;
   export_reference: string;
   filename: string;
@@ -253,6 +271,7 @@ export interface StateSnapshotResponse {
   machines: MachineDTO[];
   reservations: ReservationDTO[];
   attendance_records: AttendanceRecordDTO[];
+  tariff_policy: TariffPolicyDTO | null;
   closures: ClosureDTO[];
   notifications: NotificationDTO[];
   metrics: StateMetricsDTO;
@@ -295,9 +314,10 @@ export interface ReleaseNoShowsResponse {
   released_count: number;
 }
 
-/** POST /api/reservations/checkin */
+/** POST /api/reservations/checkin | /cancel | /complete */
 export interface ReservationIdRequest {
   reservation_id: string;
+  actor_id: string;
 }
 
 export interface CheckinReservationResponse {
@@ -352,6 +372,32 @@ export interface MarkAttendanceResponse {
   attendance: AttendanceRecordDTO;
 }
 
+/** POST /api/clock/advance */
+export type AdvanceClockRequest =
+  | {
+      iso_datetime: IsoDateTimeString;
+      minutes?: never;
+      hours?: never;
+      days?: never;
+    }
+  | {
+      iso_datetime?: never;
+      minutes?: number;
+      hours?: number;
+      days?: number;
+    };
+
+export interface AdvanceClockResponse {
+  clock: IsoDateTimeString;
+  clock_display: string;
+}
+
+/** POST /api/reset */
+export interface ResetDemoResponse {
+  status: "reset";
+  clock: IsoDateTimeString;
+}
+
 /** POST /api/auth/login */
 export interface LoginRequest {
   identifier: string;
@@ -362,4 +408,5 @@ export interface LoginResponse {
   role: RoleId;
   persona_id: string;
   full_name: string;
+  token: string;
 }

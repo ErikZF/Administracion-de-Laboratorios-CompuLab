@@ -21,22 +21,75 @@ interface TopbarProps {
   onLogout: () => void;
 }
 
-function getNotificationTone(subject: string): "success" | "warn" | "info" {
+function getNotificationTone(
+  subject: string
+): "success" | "warn" | "danger" | "info" {
   const s = subject.toLowerCase();
-  if (s.includes("confirmed") || s.includes("closed")) return "success";
-  if (s.includes("no-show") || s.includes("excess") || s.includes("released")) {
+  if (
+    s.includes("cancelada") ||
+    s.includes("cancelled") ||
+    s.includes("fuera de servicio") ||
+    s.includes("turno no cubierto") ||
+    s.includes("sin asistente") ||
+    s.includes("uncovered")
+  ) {
+    return "danger";
+  }
+  if (
+    s.includes("liberada") ||
+    s.includes("no presentarse") ||
+    s.includes("no-show") ||
+    s.includes("sobre el tope") ||
+    s.includes("excess") ||
+    s.includes("released")
+  ) {
     return "warn";
+  }
+  if (
+    s.includes("confirmada") ||
+    s.includes("confirmed") ||
+    s.includes("mes cerrado") ||
+    s.includes("closed")
+  ) {
+    return "success";
   }
   return "info";
 }
 
 function localizeNotificationSubject(subject: string, lang: "en" | "es"): string {
-  if (lang !== "es") return subject;
+  if (lang === "en") {
+    if (subject === "Nuevo turno asignado") return "New Shift Assigned";
+    if (subject === "Reserva confirmada") return "Reservation Confirmed";
+    if (subject === "Reserva liberada por no presentarse") {
+      return "Reservation Released (No-Show)";
+    }
+    if (subject === "Reserva cancelada: equipo fuera de servicio") {
+      return "Reservation Cancelled: Machine Out of Service";
+    }
+    if (subject === "Reserva cancelada: turno sin asistente") {
+      return "Reservation Cancelled: Uncovered Shift";
+    }
+    if (subject.startsWith("Turno no cubierto:")) {
+      return subject.replace("Turno no cubierto:", "Uncovered Shift:");
+    }
+    if (subject.startsWith("Horas sobre el tope sin pagar")) {
+      return subject.replace(
+        "Horas sobre el tope sin pagar",
+        "Unpaid Excess Hours"
+      );
+    }
+    if (subject.startsWith("Mes cerrado")) {
+      return subject.replace("Mes cerrado", "Month Closed");
+    }
+    return subject;
+  }
+
+  // Spanish localization for any legacy English subjects
   if (subject === "Machine Reservation Confirmed") {
-    return "Reserva de estación confirmada";
+    return "Reserva confirmada";
   }
   if (subject === "Reservation Released (No-Show)") {
-    return "Reserva liberada (inasistencia)";
+    return "Reserva liberada por no presentarse";
   }
   if (subject === "New Shift Assigned") {
     return "Nuevo turno asignado";
@@ -44,11 +97,11 @@ function localizeNotificationSubject(subject: string, lang: "en" | "es"): string
   if (subject.startsWith("Unpaid Excess Hours Detected")) {
     return subject.replace(
       "Unpaid Excess Hours Detected",
-      "Horas excedentes sin pago"
+      "Horas sobre el tope sin pagar"
     );
   }
   if (subject.startsWith("Monthly Payroll Closed")) {
-    return subject.replace("Monthly Payroll Closed", "Planilla mensual cerrada");
+    return subject.replace("Monthly Payroll Closed", "Mes cerrado");
   }
   return subject;
 }
@@ -104,8 +157,75 @@ function formatNotificationBody(
   lang: "en" | "es",
   data: StateSnapshotResponse | null
 ): string {
+  // Spanish backend bodies -> translate cleanly when lang === "en"
+  if (lang === "en") {
+    const esShift = body.match(
+      /^Se le asignó el turno\s+(\S+)\s+en\s+(.+?)\s+el\s+(.+?)\.?$/
+    );
+    if (esShift) {
+      const [, shiftId, labName, slotDesc] = esShift;
+      return `Assigned shift ${shiftId} in ${labName} on ${slotDesc}.`;
+    }
+
+    const esResConfirmed = body.match(
+      /^Su reserva\s+(\S+)\s+quedó confirmada:\s*equipo\s+(\S+)\s+en\s+(.+?),\s*el\s+(.+?)\.?$/
+    );
+    if (esResConfirmed) {
+      const [, resId, machineCode, labName, slotDesc] = esResConfirmed;
+      return `Reservation ${resId} confirmed: station ${machineCode} in ${labName}, on ${slotDesc}.`;
+    }
+
+    const esNoShow = body.match(
+      /^Se liberó su reserva\s+(\S+)\s+del\s+(.+?),\s*porque no se registró la llegada en los primeros\s+(\d+)\s+minutos\.?$/
+    );
+    if (esNoShow) {
+      const [, resId, slotDesc, mins] = esNoShow;
+      return `Reservation ${resId} (${slotDesc}) was released because check-in was not recorded within ${mins} minutes.`;
+    }
+
+    const esUncovered = body.match(
+      /^Nadie marcó entrada en el turno\s+(\S+)\s+de\s+(.+?)\s+en\s+(.+?)\s+del\s+(.+?),\s*así que quedó como no cubierto\.?$/
+    );
+    if (esUncovered) {
+      const [, shiftId, who, labName, slotDesc] = esUncovered;
+      return `No check-in recorded for shift ${shiftId} (${who}) in ${labName} on ${slotDesc}; marked as uncovered.`;
+    }
+
+    const esCancelNoAsst = body.match(
+      /^Se canceló su reserva\s+(\S+)\s+en\s+(.+?)\s+del\s+(.+?),\s*porque el turno del asistente no se cubrió/
+    );
+    if (esCancelNoAsst) {
+      const [, resId, labName, slotDesc] = esCancelNoAsst;
+      return `Reservation ${resId} in ${labName} (${slotDesc}) was cancelled because the assistant shift was uncovered.`;
+    }
+
+    const esCancelOos = body.match(
+      /^Se canceló su reserva\s+(\S+)\s+en el equipo\s+(\S+)\s+de\s+(.+?)\s+del\s+(.+?),\s*porque el equipo quedó fuera de servicio/
+    );
+    if (esCancelOos) {
+      const [, resId, machineCode, labName, slotDesc] = esCancelOos;
+      return `Reservation ${resId} on station ${machineCode} in ${labName} (${slotDesc}) was cancelled because the station went out of service.`;
+    }
+
+    const esExcess = body.match(
+      /^Hay\s+([\d.]+)\s*h trabajadas por encima del tope semanal que no se pagarán\.\s*Detalle:\s*(.+?)\.?$/
+    );
+    if (esExcess) {
+      const [, hrs, details] = esExcess;
+      return `${hrs} h worked above the weekly cap will not be paid. Details: ${details}.`;
+    }
+
+    const esClosed = body.match(
+      /^Se cerró el mes\s+(\d{4}-\d{2})\s+con\s+(\d+)\s+asistente\(s\)\.\s*Total a pagar:\s*([\d.]+)\s+(\S+);\s*horas sobre el tope sin pagar:\s*([\d.]+)\s*h\./
+    );
+    if (esClosed) {
+      const [, period, count, total, currency, excess] = esClosed;
+      return `Closed ${period} with ${count} assistant(s). Total payout: ${total} ${currency}; unpaid excess: ${excess} h.`;
+    }
+  }
+
+  // Legacy English bodies
   // 1. Reservation confirmed:
-  // "Reservation RES-107 confirmed for machine C2-PC12 in lab LAB-C2 on 2026-12-10 08:00:00-10:00:00."
   const resConfirmed = body.match(
     /^Reservation\s+(\S+)\s+confirmed for machine\s+(\S+)\s+in lab\s+(\S+)\s+on\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})(?::\d{2})?-(\d{2}:\d{2})(?::\d{2})?\.?$/
   );
@@ -120,7 +240,6 @@ function formatNotificationBody(
   }
 
   // 2. Reservation released (no-show):
-  // "Reservation RES-101 was released after exceeding..."
   const resReleased = body.match(/^Reservation\s+(\S+)\s+was released/i);
   if (resReleased) {
     const [, resId] = resReleased;
@@ -130,7 +249,6 @@ function formatNotificationBody(
   }
 
   // 3. New shift assigned:
-  // "Assigned shift SH-112 in lab LAB-C1 on 2026-11-01 08:00:00-12:00:00..."
   const shiftAssigned = body.match(
     /^Assigned shift\s+(\S+)\s+in lab\s+(\S+)\s+on\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})(?::\d{2})?-(\d{2}:\d{2})(?::\d{2})?/
   );
@@ -138,9 +256,7 @@ function formatNotificationBody(
     const [, , labId, isoDate, start, end] = shiftAssigned;
     const labName = resolveLabLabel(labId, data, lang);
     const dateLabel = formatNotifDate(isoDate, lang);
-    return lang === "es"
-      ? `${labName} · ${dateLabel}, ${start}–${end}`
-      : `${labName} · ${dateLabel}, ${start}–${end}`;
+    return `${labName} · ${dateLabel}, ${start}–${end}`;
   }
 
   // 4. Unpaid excess hours:
@@ -219,7 +335,10 @@ export function Topbar({
     ? t(activeRoleOption.labelKey)
     : t("topbar.sessionFallback");
 
-  const notifCount = data?.notifications.length ?? 0;
+  const userNotifications = (data?.notifications || []).filter(
+    (n) => n.recipient_id === selectedPersonaId
+  );
+  const notifCount = userNotifications.length;
   const weekdayShort = liveNow.toLocaleDateString(lang === "es" ? "es-CR" : "en-US", {
     weekday: "short",
   });
@@ -439,7 +558,7 @@ export function Topbar({
                       <p>{t("topbar.noNotifications")}</p>
                     </div>
                   ) : (
-                    [...(data?.notifications || [])].reverse().map((n) => {
+                    [...userNotifications].reverse().map((n) => {
                       const tone = getNotificationTone(n.subject);
                       return (
                         <article key={n.index} className="notif-entry">
@@ -459,6 +578,21 @@ export function Topbar({
                                 strokeLinejoin="round"
                               >
                                 <polyline points="20 6 9 17 4 12" />
+                              </svg>
+                            ) : tone === "danger" ? (
+                              <svg
+                                width="14"
+                                height="14"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2.3"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              >
+                                <circle cx="12" cy="12" r="10" />
+                                <line x1="15" y1="9" x2="9" y2="15" />
+                                <line x1="9" y1="9" x2="15" y2="15" />
                               </svg>
                             ) : tone === "warn" ? (
                               <svg

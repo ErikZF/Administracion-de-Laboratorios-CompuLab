@@ -3,7 +3,6 @@ import { apiClient } from "../api/client";
 import type { ToastOptions } from "../components/ToastRegion";
 import { useLanguage } from "../i18n/LanguageContext";
 import {
-  LAB_ROOM_LABELS_BY_LANG,
   MONTHS_SHORT,
   WEEKDAYS_SUNDAY_FIRST,
   type Language,
@@ -15,7 +14,7 @@ import type {
   ReservationDTO,
   StateSnapshotResponse,
 } from "../types/api";
-import { formatHours, isWeekendIso, nextWeekdayIso } from "../utils/format";
+import { formatHours } from "../utils/format";
 
 const MAX_WEEKLY_HOURS = 6;
 const MAX_RESERVATION_MINUTES = 120;
@@ -106,14 +105,11 @@ function formatDurationHuman(minutes: number, t: TranslateFn): string {
 
 function getLabDisplayName(
   lab: LabDTO | undefined | null,
-  lang: Language,
+  _lang: Language,
   t: TranslateFn
 ): string {
   if (!lab) return t("common.laboratory");
-  return (
-    LAB_ROOM_LABELS_BY_LANG[lang][lab.lab_id] ||
-    `${lab.campus || t("student.building")} • ${lab.name}`
-  );
+  return lab.campus ? `${lab.campus} • ${lab.name}` : lab.name;
 }
 
 function getSlotWindow(
@@ -301,7 +297,7 @@ export function StudentView({
   }, [data.labs, selectedLabId]);
 
   const [labId, setLabId] = useState<string>(defaultLabId);
-  const initialDayDate = nextWeekdayIso(data.clock_date);
+  const initialDayDate = data.clock_date;
   const initialSuggestion = suggestSlotForLab(data, defaultLabId, initialDayDate);
   const [dayDate, setDayDate] = useState<string>(initialDayDate);
   const [startTime, setStartTime] = useState<string>(initialSuggestion.startTime);
@@ -416,12 +412,6 @@ export function StudentView({
         message: t("student.val.invalidSlot"),
       };
     }
-    if (isWeekendIso(slotWin.dayDate)) {
-      return {
-        valid: false,
-        message: t("student.weekendBlocked"),
-      };
-    }
     if (durationMinutes > MAX_RESERVATION_MINUTES) {
       return {
         valid: false,
@@ -497,7 +487,10 @@ export function StudentView({
 
   const handleCheckIn = async (resId: string) => {
     try {
-      await apiClient.checkinReservation({ reservation_id: resId });
+      await apiClient.checkinReservation({
+        reservation_id: resId,
+        actor_id: studentId,
+      });
       await onRefresh();
       onToast(t("student.toast.checkedIn"), { kind: "success" });
     } catch (err) {
@@ -511,7 +504,10 @@ export function StudentView({
   const handleCancel = async (resId: string) => {
     setCancelling(true);
     try {
-      await apiClient.cancelReservation({ reservation_id: resId });
+      await apiClient.cancelReservation({
+        reservation_id: resId,
+        actor_id: studentId,
+      });
       setCancelling(false);
       setSubmitError(null);
       if (activeStep === 3) setActiveStep(2);
@@ -529,7 +525,10 @@ export function StudentView({
   const handleComplete = async (resId: string) => {
     setCompleting(true);
     try {
-      await apiClient.completeReservation({ reservation_id: resId });
+      await apiClient.completeReservation({
+        reservation_id: resId,
+        actor_id: studentId,
+      });
       setCompleting(false);
       setSubmitError(null);
       if (activeStep === 3) setActiveStep(2);
@@ -620,13 +619,11 @@ export function StudentView({
     const totalRangeMin = rangeEndMin - rangeStartMin;
     const slotCount = Math.round(totalRangeMin / 30);
 
-    const isWeekend = isWeekendIso(dayDate);
-
     const timelineSlots = Array.from({ length: slotCount }, (_, idx) => {
       const slotStart = rangeStartMin + idx * 30;
       const isPast = dayDate === todayIso && slotStart < clockMin;
       const slotWin30 = getSlotWindow(dayDate, minutesToTime(slotStart), 30);
-      const hasAssistant = !isWeekend && isLabCoveredByShift(labId, data, slotWin30);
+      const hasAssistant = isLabCoveredByShift(labId, data, slotWin30);
       const isOpen = !isPast && hasAssistant;
       return { slotStart, isOpen, isPast };
     });
@@ -635,9 +632,6 @@ export function StudentView({
 
     // Helper: validate & apply a candidate [startMin, durationMin] interval within 07:00-21:00
     const isValidInterval = (candStartMin: number, candDurMin: number): boolean => {
-      if (isWeekend) {
-        return false;
-      }
       if (
         candDurMin < 30 ||
         candDurMin > MAX_RESERVATION_MINUTES ||
@@ -808,12 +802,6 @@ export function StudentView({
 
     const handlePickDate = (nextIso: string) => {
       if (!nextIso || nextIso < todayIso) return;
-      if (isWeekendIso(nextIso)) {
-        const msg = t("student.weekendBlocked");
-        setSubmitError(msg);
-        onToast(msg, { kind: "info" });
-        return;
-      }
       setDayDate(nextIso);
       setTimeTouched(false);
       setSubmitError(null);
@@ -1014,8 +1002,8 @@ export function StudentView({
               id="step1-date-input"
               type="date"
               className="date-picker-input"
-              min={nextWeekdayIso(todayIso)}
-              value={dayDate < nextWeekdayIso(todayIso) ? nextWeekdayIso(todayIso) : dayDate}
+              min={todayIso}
+              value={dayDate < todayIso ? todayIso : dayDate}
               onClick={(e) => {
                 try {
                   e.currentTarget.showPicker?.();
@@ -1093,7 +1081,7 @@ export function StudentView({
                       onPointerDown={(e) => beginIntervalDrag(e, "move")}
                       title={
                         lang === "es"
-                          ? "Arrastra para mover o ajusta los bordes"
+                          ? "Arrastre para mover o ajuste los bordes"
                           : "Drag to move or resize edges"
                       }
                     >
@@ -1143,17 +1131,15 @@ export function StudentView({
 
                 <p className="interval-hint">
                   {lang === "es"
-                    ? "Clic para inicio · Arrastra los bordes."
+                    ? "Clic para inicio · Arrastre los bordes."
                     : "Click to set start · Drag edges to resize."}
                 </p>
               </div>
             ) : (
               <div className="time-empty-state">
-                {isWeekend
-                  ? t("student.weekendBlocked")
-                  : t("student.noOpenSessions", {
-                      date: formatShortDate(dayDate, lang),
-                    })}
+                {t("student.noOpenSessions", {
+                  date: formatShortDate(dayDate, lang),
+                })}
               </div>
             )}
           </div>
@@ -1866,7 +1852,7 @@ export function StudentView({
               </div>
               <div className="apple-helper-body">
                 {lang === "es"
-                  ? "Elige una estación en el Paso 2 para continuar."
+                  ? "Elija una estación en el Paso 2 para continuar."
                   : "Select a workstation in Step 2 to continue."}
               </div>
             </div>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useLanguage } from "../i18n/LanguageContext";
 import type { TranslationKey } from "../i18n/translations";
 import type { StateSnapshotResponse } from "../types/api";
@@ -105,6 +105,8 @@ function formatBenchCode(code: string): string {
 
 type BookingFilter = "all" | "active" | "past";
 
+const BOOKING_FILTERS: readonly BookingFilter[] = ["all", "active", "past"];
+
 export function MyBookingsModal({
   open,
   onClose,
@@ -113,7 +115,28 @@ export function MyBookingsModal({
 }: MyBookingsModalProps) {
   const { lang, t } = useLanguage();
   const [filter, setFilter] = useState<BookingFilter>("all");
+  const filterTabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   if (!open) return null;
+
+  const handleFilterKeyDown = (
+    e: React.KeyboardEvent<HTMLButtonElement>,
+    index: number
+  ) => {
+    let nextIndex: number | null = null;
+    if (e.key === "ArrowRight") {
+      nextIndex = (index + 1) % BOOKING_FILTERS.length;
+    } else if (e.key === "ArrowLeft") {
+      nextIndex = (index - 1 + BOOKING_FILTERS.length) % BOOKING_FILTERS.length;
+    } else if (e.key === "Home") {
+      nextIndex = 0;
+    } else if (e.key === "End") {
+      nextIndex = BOOKING_FILTERS.length - 1;
+    }
+    if (nextIndex === null) return;
+    e.preventDefault();
+    setFilter(BOOKING_FILTERS[nextIndex]);
+    filterTabRefs.current[nextIndex]?.focus();
+  };
 
   const allList = (data?.reservations || [])
     .filter((r) => r.student_id === studentId)
@@ -167,28 +190,43 @@ export function MyBookingsModal({
         {allList.length > 0 && (
           <div className="bookings-log-filters" role="tablist">
             <button
+              ref={(el) => {
+                filterTabRefs.current[0] = el;
+              }}
               type="button"
               role="tab"
               aria-selected={filter === "all"}
+              tabIndex={filter === "all" ? 0 : -1}
               className={`bookings-filter-pill ${filter === "all" ? "is-active" : ""}`}
+              onKeyDown={(e) => handleFilterKeyDown(e, 0)}
               onClick={() => setFilter("all")}
             >
               {lang === "es" ? "Todas" : "All"} ({allList.length})
             </button>
             <button
+              ref={(el) => {
+                filterTabRefs.current[1] = el;
+              }}
               type="button"
               role="tab"
               aria-selected={filter === "active"}
+              tabIndex={filter === "active" ? 0 : -1}
               className={`bookings-filter-pill ${filter === "active" ? "is-active" : ""}`}
+              onKeyDown={(e) => handleFilterKeyDown(e, 1)}
               onClick={() => setFilter("active")}
             >
               {lang === "es" ? "Activas" : "Active"} ({activeList.length})
             </button>
             <button
+              ref={(el) => {
+                filterTabRefs.current[2] = el;
+              }}
               type="button"
               role="tab"
               aria-selected={filter === "past"}
+              tabIndex={filter === "past" ? 0 : -1}
               className={`bookings-filter-pill ${filter === "past" ? "is-active" : ""}`}
+              onKeyDown={(e) => handleFilterKeyDown(e, 2)}
               onClick={() => setFilter("past")}
             >
               {lang === "es" ? "Historial" : "History"} ({pastList.length})

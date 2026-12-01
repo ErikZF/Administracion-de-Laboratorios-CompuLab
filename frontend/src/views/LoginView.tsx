@@ -10,14 +10,12 @@ interface LoginViewProps {
   theme: "light" | "dark";
   onToggleTheme: () => void;
   onRetry: () => void;
-  onLogin: (role: RoleId, personaId: string) => void;
+  onLogin: (role: RoleId, personaId: string, token: string) => void;
 }
 
 const REMEMBERED_ID_KEY = "compulab.rememberedIdentifier";
 
 export function LoginView({
-  data,
-  loading,
   loadError,
   theme,
   onToggleTheme,
@@ -68,7 +66,7 @@ export function LoginView({
       } catch {
         // Ignore storage restrictions
       }
-      onLogin(res.role, res.persona_id);
+      onLogin(res.role, res.persona_id, res.token);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setFormError(t("login.errorInvalidCredentials"));
@@ -334,13 +332,9 @@ export function LoginView({
                 type="submit"
                 id="btn-login-submit"
                 className="btn btn-primary login-submit"
-                disabled={submitting || (loading && !data)}
+                disabled={submitting}
               >
-                {submitting
-                  ? t("login.signingIn")
-                  : loading && !data
-                  ? t("login.loadingAccounts")
-                  : t("login.signIn")}
+                {submitting ? t("login.signingIn") : t("login.signIn")}
               </button>
             </form>
           </section>

@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { apiClient } from "../api/client";
 import type { ToastOptions } from "../components/ToastRegion";
 import { useLanguage } from "../i18n/LanguageContext";
 import {
-  COORD_TAB_LABELS_BY_LANG,
   FULL_WEEKDAYS_MON_FIRST,
   MONTHS_SHORT,
   SHORT_WEEKDAYS_MON_FIRST,
@@ -21,7 +20,6 @@ import {
   getLabCampusLabel,
   getLabDisplayName,
   isWeekendIso,
-  nextWeekdayIso,
 } from "../utils/format";
 
 const STATUS_LABEL_KEYS: Record<string, TranslationKey> = {
@@ -274,8 +272,6 @@ function evaluateShiftPreValidation(
 
   if (!parsedDate) {
     errors.push(t("coord.val.invalidDate"));
-  } else if (pythonWeekday(parsedDate) >= 5) {
-    errors.push(t("coord.val.weekendBlocked"));
   }
   if (startMin === null || endMin === null) {
     errors.push(t("coord.val.invalidTimes"));
@@ -379,7 +375,7 @@ function evaluateShiftPreValidation(
       }
     }
 
-    const surchargePct = 25;
+    const surchargePct = Number(data.tariff_policy?.surcharge_percent ?? 25);
     const isSurcharge = startMin >= 18 * 60 || weekday >= 5;
     if (errors.length === 0) {
       if (isSurcharge) {
@@ -421,7 +417,7 @@ function findSmartInitialSlot(
     (a) => a.assistant_id === assistantId
   );
   const fallback = {
-    dayDate: nextWeekdayIso(data.clock_date),
+    dayDate: data.clock_date,
     startTime: "08:00",
     endTime: "12:00",
   };
@@ -434,7 +430,6 @@ function findSmartInitialSlot(
       const parsed = parseUtcDate(dayDate);
       if (!parsed) continue;
       const weekday = pythonWeekday(parsed);
-      if (weekday >= 5) continue;
 
       const blocks = (assistant.availability || []).filter(
         (b) => b.lab_id === labId && b.weekday === weekday
@@ -530,7 +525,7 @@ export function CoordinatorView({
       activeCoord?.assigned_lab_id || labs[0]?.lab_id || ""
     )
   );
-  const [dayDate, setDayDate] = useState<string>(nextWeekdayIso(data.clock_date));
+  const [dayDate, setDayDate] = useState<string>(data.clock_date);
   const [startTime, setStartTime] = useState<string>("08:00");
   const [endTime, setEndTime] = useState<string>("12:00");
   const [override, setOverride] = useState<boolean>(false);
@@ -539,6 +534,7 @@ export function CoordinatorView({
   const [serverError, setServerError] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [weekOffset, setWeekOffset] = useState<number>(0);
+  const labTabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   // When coordinator persona changes, reset slot & default lab
   useEffect(() => {
@@ -609,7 +605,7 @@ export function CoordinatorView({
   }, [data.clock_date, weekOffset]);
 
   const weekDays = useMemo(
-    () => Array.from({ length: 5 }, (_, i) => addDaysUtc(displayedMonday, i)),
+    () => Array.from({ length: 7 }, (_, i) => addDaysUtc(displayedMonday, i)),
     [displayedMonday]
   );
 
@@ -694,14 +690,13 @@ export function CoordinatorView({
       }`
     : t("coord.subtitleFallback");
 
-  const surchargePct = formatHours(25);
-  const tabLabels = COORD_TAB_LABELS_BY_LANG[lang];
+  const surchargePct = formatHours(data.tariff_policy?.surcharge_percent ?? 25);
   const shortWeekdays = SHORT_WEEKDAYS_MON_FIRST[lang];
   const fullWeekdays = FULL_WEEKDAYS_MON_FIRST[lang];
   const monthsShort = MONTHS_SHORT[lang];
 
   const firstDayDate = parseUtcDate(weekDays[0]);
-  const lastDayDate = parseUtcDate(weekDays[4]);
+  const lastDayDate = parseUtcDate(weekDays[6]);
   const weekRangeLabel =
     firstDayDate && lastDayDate
       ? `${firstDayDate.getUTCDate()} ${monthsShort[firstDayDate.getUTCMonth()]} – ${lastDayDate.getUTCDate()} ${monthsShort[lastDayDate.getUTCMonth()]}`
@@ -764,7 +759,6 @@ export function CoordinatorView({
   }
 
   const handleSlotClick = (dayIso: string, hour: number) => {
-    if (isWeekendIso(dayIso)) return;
     const startMin = hour * 60;
     const endMin = Math.min((hour + 4) * 60, CAL_END_HOUR * 60);
     const pad = (m: number) =>
@@ -774,6 +768,32 @@ export function CoordinatorView({
     setEndTime(pad(endMin));
     setInteracted(true);
     setServerError("");
+  };
+
+  const handleLabTabKeyDown = (
+    e: React.KeyboardEvent<HTMLButtonElement>,
+    index: number
+  ) => {
+    if (labs.length === 0) return;
+    let nextIndex: number | null = null;
+    if (e.key === "ArrowRight") {
+      nextIndex = (index + 1) % labs.length;
+    } else if (e.key === "ArrowLeft") {
+      nextIndex = (index - 1 + labs.length) % labs.length;
+    } else if (e.key === "Home") {
+      nextIndex = 0;
+    } else if (e.key === "End") {
+      nextIndex = labs.length - 1;
+    }
+    if (nextIndex === null) return;
+    e.preventDefault();
+    const nextLab = labs[nextIndex];
+    if (nextLab) {
+      setLabId(nextLab.lab_id);
+      setInteracted(true);
+      setServerError("");
+      labTabRefs.current[nextIndex]?.focus();
+    }
   };
 
   return (
@@ -859,22 +879,27 @@ export function CoordinatorView({
                 role="tablist"
                 aria-label={t("coord.filterAria")}
               >
-                {labs.map((l) => {
+                {labs.map((l, idx) => {
                   const active = labId === l.lab_id;
                   return (
                     <button
                       key={l.lab_id}
+                      ref={(el) => {
+                        labTabRefs.current[idx] = el;
+                      }}
                       type="button"
                       className={`ops-filter-tab ${active ? "is-active" : ""}`}
                       role="tab"
                       aria-selected={active}
+                      tabIndex={active ? 0 : -1}
+                      onKeyDown={(e) => handleLabTabKeyDown(e, idx)}
                       onClick={() => {
                         setLabId(l.lab_id);
                         setInteracted(true);
                         setServerError("");
                       }}
                     >
-                      <span>{tabLabels[l.lab_id] || l.name || l.lab_id}</span>
+                      <span>{getLabDisplayName(l.lab_id, lang, l.name)}</span>
                     </button>
                   );
                 })}
@@ -888,16 +913,39 @@ export function CoordinatorView({
                 {weekDays.map((dayIso, idx) => {
                   const dt = parseUtcDate(dayIso);
                   const isToday = dayIso === data.clock_date;
+                  const isWknd = isWeekendIso(dayIso);
                   return (
                     <div
                       key={dayIso}
-                      className={`cal-day-head${isToday ? " is-today" : ""}`}
+                      className={`cal-day-head${isToday ? " is-today" : ""}${isWknd ? " is-weekend" : ""}`}
                     >
-                      <span className="cal-day-num">
-                        {dt ? dt.getUTCDate() : dayIso.slice(8)}
-                      </span>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          width: "100%",
+                          gap: "0.25rem",
+                        }}
+                      >
+                        <span className="cal-day-num">
+                          {dt ? dt.getUTCDate() : dayIso.slice(8)}
+                        </span>
+                        {isWknd && (
+                          <span
+                            className="ops-tag is-accent"
+                            style={{ fontSize: "10px", padding: "0.08rem 0.35rem" }}
+                            title={t("coord.hint.surcharge", {
+                              pct: surchargePct,
+                              reason: t("coord.hint.weekend"),
+                            })}
+                          >
+                            +{surchargePct}%
+                          </span>
+                        )}
+                      </div>
                       <span className="cal-day-name">
-                        {fullWeekdays[idx] || shortWeekdays[idx] || ""}
+                        {shortWeekdays[idx] || fullWeekdays[idx] || ""}
                       </span>
                     </div>
                   );
@@ -933,7 +981,6 @@ export function CoordinatorView({
                           key={h}
                           type="button"
                           className="cal-slot-btn"
-                          disabled={isWeekend}
                           aria-label={`${dayIso} ${String(h).padStart(2, "0")}:00`}
                           onClick={() => handleSlotClick(dayIso, h)}
                         />
@@ -952,10 +999,12 @@ export function CoordinatorView({
                             60) *
                             CAL_ROW_PX
                         );
-                        const otherLabName =
-                          tabLabels[s.lab_id] ||
-                          labs.find((l) => l.lab_id === s.lab_id)?.name ||
-                          s.lab_id;
+                        const otherLab = labs.find((l) => l.lab_id === s.lab_id);
+                        const otherLabName = getLabDisplayName(
+                          s.lab_id,
+                          lang,
+                          otherLab?.name
+                        );
                         return (
                           <div
                             key={`other-${s.shift_id}`}
@@ -1216,17 +1265,21 @@ export function CoordinatorView({
 
                     <div className="ops-band-label">{t("coord.availLabel")}</div>
                     <div className="ops-slot-list">
-                      {(selectedAssistant.availability || []).filter((b) => b.weekday < 5).length > 0 ? (
-                        selectedAssistant.availability
-                          .filter((b) => b.weekday < 5)
-                          .map((block, index) => {
+                      {(selectedAssistant.availability || []).length > 0 ? (
+                        selectedAssistant.availability.map((block, index) => {
                           const shortDay =
                             shortWeekdays[block.weekday] ||
                             block.weekday_label.slice(0, 3);
                           const matchClass =
                             block.lab_id === labId ? "is-lab-match" : "";
-                          const blockLabLabel =
-                            tabLabels[block.lab_id] || block.lab_id;
+                          const blockLab = labs.find(
+                            (l) => l.lab_id === block.lab_id
+                          );
+                          const blockLabLabel = getLabDisplayName(
+                            block.lab_id,
+                            lang,
+                            blockLab?.name
+                          );
                           return (
                             <button
                               key={`${block.lab_id}-${block.weekday}-${index}`}
