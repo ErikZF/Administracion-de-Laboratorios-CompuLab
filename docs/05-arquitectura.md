@@ -8,7 +8,7 @@ CompuLab es un monolito modular con arquitectura hexagonal (puertos y adaptadore
 2. Cuatro laboratorios y unos cientos de usuarios no justifican microservicios. Un solo proceso desplegable, replicable detrás de un proxy, alcanza para los atributos de calidad del capítulo 03 y evita transacciones distribuidas.
 3. Las dependencias externas (base de datos, reloj, directorio, avisos, archivo de Becas) cambian entre desarrollo, pruebas y producción. Con puertos, se cambia el adaptador sin tocar las reglas.
 
-La decisión está en el ADR-001 ([capítulo 06](06-decisiones-adr.md)). La regla de dependencias se verifica en cada build con FF-01 y FF-02 ([capítulo 03](03-atributos-calidad.md)).
+La decisión está en el ADR-001 ([capítulo 06](06-decisiones-adr.md)). Las fronteras arquitectónicas se verifican en cada build con FF-01, FF-02, FF-03 y FF-04 ([capítulo 03](03-atributos-calidad.md)).
 
 ## 2. Contexto
 
@@ -52,10 +52,10 @@ flowchart TB
     Nav -->|"descarga CSV"| Becas
 ```
 
-- **SPA.** React 19 + TypeScript + Vite. Se compila en la primera etapa del `Dockerfile` y Flask la sirve desde el mismo contenedor, así que no hay CORS en producción.
-- **API.** Flask detrás de gunicorn. Es el adaptador primario: traduce HTTP a comandos de los casos de uso y errores de dominio a códigos HTTP (`ERROR_MAPPING` en `serializers.py`).
-- **Base de datos.** PostgreSQL 14 en su propio contenedor, sin puerto publicado.
-- **Directorio.** Hoy `FakeIdentityDirectory` (en memoria, alimentado por la semilla). El adaptador real es diseño (ADR-006).
+- **SPA.** React 19 + TypeScript 7 + Vite 8. Se compila en la primera etapa del `Dockerfile` y Flask la sirve desde el mismo contenedor, así que no hay CORS en producción.
+- **API.** Flask detrás de gunicorn. Es el adaptador primario: traduce HTTP a comandos de los casos de uso, verifica tokens Bearer firmados (`itsdangerous.URLSafeTimedSerializer`) en todos los endpoints mutadores y sensibles, y traduce errores de dominio a códigos HTTP (`ERROR_MAPPING` en `serializers.py`).
+- **Base de datos.** PostgreSQL 14 en su propio contenedor, sin puerto publicado. Persiste también las notificaciones (`notifications`, migración `004`) y soporta transacciones atómicas mediante `UnitOfWork`.
+- **Directorio.** Hoy `StaticIdentityDirectory` (en memoria, alimentado por la semilla). El adaptador real es diseño (ADR-006).
 - **Becas.** El coordinador de soporte descarga el CSV (`GET /api/payroll/export`) y lo entrega.
 
 ## 4. Capas y regla de dependencias
@@ -65,8 +65,8 @@ flowchart LR
     Web["compulab.web: Flask, rutas, serializadores, configuración, salud, semilla"]
     App["compulab.application: casos de uso y DTOs"]
     Dom["compulab.domain: entidades, objetos de valor, servicios, puertos, excepciones"]
-    Infra["compulab.infrastructure: repositorios PostgreSQL, SQLite y memoria, migraciones, reloj, CSV, directorio, avisos"]
-    Fit["compulab.fitness: FF-01, FF-02, FF-03"]
+    Infra["compulab.infrastructure: repositorios PostgreSQL, SQLite y memoria, migraciones, reloj, CSV, directorio, avisos persistentes"]
+    Fit["compulab.fitness: FF-01, FF-02, FF-03, FF-04"]
 
     Web --> App
     App --> Dom
@@ -74,17 +74,25 @@ flowchart LR
     Web -->|"raíz de composición"| Infra
     Fit -.->|"analiza el AST"| Dom
     Fit -.->|"analiza el AST"| App
+    Fit -.->|"analiza el AST"| Web
 ```
 
 | Paquete | Contiene | Puede importar |
 | :--- | :--- | :--- |
-| `compulab.domain` | `entities.py`, `value_objects.py`, `services.py`, `ports.py`, `exceptions.py` | Solo la biblioteca estándar sin E/S |
-| `compulab.application` | `use_cases.py`, `dtos.py` | `compulab.domain` |
-| `compulab.infrastructure` | Adaptadores de los puertos, `persistence.py`, `migrations.py` | `compulab.domain` |
-| `compulab.web` | `app.py`, `routes.py`, `health.py`, `serializers.py`, `config.py`, `logging_config.py`, `auth.py`, `seed.py`, `server.py`, `wsgi.py` | Todo lo anterior |
+| `compulab.domain` | `entities.py`, `value_objects.py`, `services.py`, `ports.py`, `exceptions.py` | Lista blanca estricta: solo `compulab.domain.*` y biblioteca estándar pura (sin E/S ni imports dinámicos) |
+| `compulab.application` | `use_cases.py`, `dtos.py` | `compulab.domain` (sin `infrastructure`, `web`, `fitness`, frameworks ni imports dinámicos) |
+| `compulab.infrastructure` | Adaptadores de los puertos (`SqliteNotificationAdapter`, `PostgresNotificationAdapter`, `StaticIdentityDirectory`, repositorios con `UnitOfWork`, `persistence.py`, `migrations.py`) | `compulab.domain` (nunca `compulab.web`) |
+| `compulab.web` | `app.py`, `routes.py`, `health.py`, `serializers.py`, `config.py`, `logging_config.py`, `auth.py`, `seed.py`, `server.py`, `wsgi.py` | Todo lo anterior (las rutas solo invocan casos de uso; FF-04 prohíbe `*_repo.save/insert/delete` en `routes.py`) |
 | `compulab.fitness` | `checks.py` | Biblioteca estándar (`ast`) |
 
-`compulab.web.seed` es la raíz de composición: crea los repositorios del backend elegido, los adaptadores y los siete casos de uso, y los inyecta por constructor.
+`compulab.web.seed` es la raíz de composición: instancia el `AppContainer` tipado mediante los `Protocol` de `compulab.domain.ports`, crea los repositorios y adaptadores del backend elegido (incluidos `UnitOfWork` y notificaciones persistentes) y los ocho casos de uso (`AssignShiftUseCase`, `ReserveMachineUseCase`, `ManageReservationUseCase`, `ReleaseNoShowReservationsUseCase`, `CloseMonthUseCase`, `MarkUncoveredShiftsUseCase`, `ChangeMachineStatusUseCase` y `RecordAttendanceUseCase`), inyectándolos por constructor.
+
+### 4.1 Funciones de aptitud arquitectónica
+
+- **FF-01 (`check_layer_dependencies`):** lista blanca estricta de módulos permitidos en `domain`, prohibición de imports dinámicos (`__import__`, `importlib.import_module`) en `domain`/`application`, prohibición de `application -> infrastructure/web/fitness` y prohibición de `infrastructure -> web`.
+- **FF-02 (`check_domain_purity`):** pureza consciente de alias de importación en `domain` y `application` (prohíbe módulos de E/S, `open(...)` y llamadas directas al reloj del sistema).
+- **FF-03 (`check_domain_encapsulation`):** aplica sobre todo `compulab/domain/`, exige que toda asignación a `self` sea privada (`self._*`, salvo `Enum`) y prohíbe `setattr(...)`.
+- **FF-04 (`check_web_uses_use_cases`):** verifica que `compulab/web/routes.py` delegue todas las escrituras a casos de uso de `application` y nunca invoque directamente `*_repo.save`, `insert` o `delete`.
 
 ## 5. Vista de despliegue
 
@@ -142,7 +150,9 @@ Toda la configuración llega por variables de entorno y se valida al arrancar en
 | `COMPULAB_SQLITE_PATH` | `data/compulab.db` | Archivo SQLite cuando no hay URL |
 | `COMPULAB_SEED` | `true` | Carga los datos de la demo si la base está vacía |
 | `COMPULAB_CLOCK` | `real` | `real` usa la hora del sistema; `demo`, un reloj simulado que empieza el 2026-11-01 08:30 |
-| `COMPULAB_DEMO_ENDPOINTS` | `true` | Habilita `POST /api/reset` y `POST /api/clock/advance` |
+| `COMPULAB_DEMO_ENDPOINTS` | `false` en producción y `.env.example` (`true` en desarrollo) | Habilita `POST /api/reset` y `POST /api/clock/advance` |
+| `COMPULAB_DEMO_STAFF` | `false` | Genera turnos automáticos en modo reloj real al sembrar |
+| `COMPULAB_SECRET_KEY` | clave aleatoria obligatoria en producción | Secreto para firmar y verificar tokens Bearer (`itsdangerous.URLSafeTimedSerializer`) |
 | `COMPULAB_CORS_ORIGINS` | orígenes de Vite | Orígenes permitidos en desarrollo |
 | `COMPULAB_LOG_LEVEL`, `COMPULAB_LOG_FORMAT` | `INFO`, `json` en producción | Logs |
 | `COMPULAB_AUTO_MIGRATE`, `COMPULAB_MIGRATE_ON_START` | `true` | Migraciones al arrancar (aplicación y `entrypoint`) |
@@ -172,5 +182,5 @@ Para un despliegue real: `COMPULAB_SEED=false` (las cuentas de la demo comparten
 | Concurrencia | Validación en el dominio y restricciones en la base | 06 (ADR-003) |
 | Tiempo | El dominio nunca lee el reloj; recibe `now` del `ClockPort` | 06 (ADR-005), 03 (FF-02) |
 | Errores | Excepciones de dominio, traducidas a JSON `{error, code}` y código HTTP en la capa web | [contrato de la API](../contracts/api-contract.md) |
-| Autenticación | Login de demo con contraseña local; el resto de llamadas confía en el identificador enviado. Para producción se diseña la integración con el directorio y sesiones del lado del servidor | 06 (ADR-006) |
+| Autenticación | `POST /api/auth/login` verifica credenciales y emite un token Bearer firmado con `itsdangerous.URLSafeTimedSerializer` (vigencia 8 h). Todos los endpoints mutadores y sensibles validan `Authorization: Bearer <token>` (`401 UNAUTHORIZED` si falta o es inválido, `403 AUTHORIZATION_ERROR` ante suplantación de `persona_id`). Para producción se diseña la integración con el directorio institucional (OIDC/LDAP) | 06 (ADR-006) |
 | Observabilidad | Logs JSON con `request_id` (cabecera `X-Request-ID`), registro de errores 500 con traza | 07 |

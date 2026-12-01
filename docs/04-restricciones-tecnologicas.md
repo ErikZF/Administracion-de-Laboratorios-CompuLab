@@ -1,26 +1,26 @@
 # 04. Restricciones tecnológicas
 
-La Escuela puso tres condiciones que no podemos negociar (enunciado, sección 7):
+La Escuela puso tres condiciones que no podemos negociar (restricciones tecnológicas del enunciado):
 
 | ID | Restricción | Cómo la cumplimos |
 | :--- | :--- | :--- |
 | R-01 | El sistema se despliega en contenedores Linux de la infraestructura del TEC. | Imagen OCI construida con el `Dockerfile` (base `python:3.12-slim`, Debian). `docker-compose.yml` levanta la aplicación y la base. La imagen corre en cualquier motor compatible (Docker, Podman). |
 | R-02 | La base de datos es PostgreSQL 14. | Servicio `db` con `postgres:14-alpine`. El esquema está en `db/migrations/` y usa funciones disponibles en la versión 14 (`btree_gist` como extensión confiable, `EXCLUDE USING gist`, índices parciales, disparadores PL/pgSQL). El CI prueba contra `postgres:14-alpine`. |
-| R-03 | Todo es código abierto; no hay presupuesto para nube externa ni licencias. | Todas las dependencias tienen licencia libre (tabla abajo). La aplicación no llama a servicios de terceros en tiempo de ejecución: no hay CDN, ni fuentes de Google, ni analítica. La CSP de producción lo hace cumplir: solo permite el mismo origen (`'self'`), sin hosts externos ni `'unsafe-inline'`; el único script en línea, el del tema, va autorizado por su hash. |
+| R-03 | Todo es código abierto; no hay presupuesto para nube externa ni licencias. | Todas las dependencias tienen licencia libre (tabla abajo). La aplicación no llama a servicios de terceros en tiempo de ejecución: cero CDN, cero fuentes de Google (solo fuentes del sistema operativo), verificado tanto en `frontend/index.html` como en `frontend/dist/index.html`, y sin analítica. La CSP de producción lo hace cumplir: solo permite el mismo origen (`'self'`), sin hosts externos ni `'unsafe-inline'`; el único script en línea, el del tema, va autorizado por su hash. |
 
 ## Pila tecnológica y licencias
 
 | Componente | Versión | Uso | Licencia |
 | :--- | :--- | :--- | :--- |
 | Python | 3.11 y 3.12 (CI), 3.12 en la imagen | Lenguaje del backend | PSF License |
-| Flask (incluye Werkzeug) | 3.1.3 | API HTTP y servido del frontend compilado | BSD-3-Clause |
+| Flask (incluye Werkzeug e `itsdangerous`) | 3.1.3 | API HTTP, firma de tokens Bearer y servido del frontend compilado | BSD-3-Clause |
 | gunicorn | 27.0.1 | Servidor WSGI de producción | MIT |
 | psycopg (con `binary`) | 3.3.9 | Adaptador de PostgreSQL | LGPL-3.0 |
 | PostgreSQL | 14 | Base de datos de producción | PostgreSQL License |
 | SQLite (módulo `sqlite3` de Python) | la del intérprete | Base local para desarrollo y pruebas | Dominio público |
-| React y React DOM | 19 | Interfaz | MIT |
-| Vite y `@vitejs/plugin-react` | 6 y 4 | Compilación del frontend | MIT |
-| TypeScript | 5.7 | Tipado del frontend | Apache-2.0 |
+| React y React DOM | 19 (`^19.0.0`) | Interfaz | MIT |
+| Vite y `@vitejs/plugin-react` | 8 (`^8.3.8`) y 6 (`^6.3.0`) | Compilación del frontend | MIT |
+| TypeScript | 7 (`^7.0.2`) | Tipado del frontend | Apache-2.0 |
 | Node.js | 22 (solo en la etapa de compilación de la imagen) | Compilar el frontend | MIT |
 | ruff | 0.17.6 | Análisis estático en CI | MIT |
 | Docker Engine y Docker Compose | — | Construir y ejecutar contenedores | Apache-2.0 |
@@ -42,4 +42,4 @@ El sistema en funcionamiento (aplicación y base de datos) vive solo en la infra
 - **Dos motores de base de datos.** Usamos PostgreSQL 14 en producción y SQLite para que cualquier integrante pueda correr el sistema y las pruebas sin instalar nada. Ambos implementan los mismos puertos de repositorio; la decisión y sus riesgos están en el ADR-008 ([capítulo 06](06-decisiones-adr.md)).
 - **Pruebas sin base de datos.** El enunciado pide probar los contratos con dobles; los usamos (`in_memory_repos.py`, `FakeClock`, `SpyNotificationAdapter`). Las pruebas contra PostgreSQL son aparte y solo corren si existe `COMPULAB_TEST_DATABASE_URL`.
 - **Configuración por variables de entorno.** La misma imagen sirve para desarrollo y producción; cambia solo el `.env` ([capítulo 05](05-arquitectura.md), sección 5).
-- **Sin recursos de terceros en el navegador.** La fuente es la del sistema operativo y los íconos son SVG propios (`Icon.tsx`).
+- **Sin recursos de terceros en el navegador.** La fuente es la del sistema operativo (sin Google Fonts ni CDN) y los íconos son SVG en línea propios dentro de los componentes de React.

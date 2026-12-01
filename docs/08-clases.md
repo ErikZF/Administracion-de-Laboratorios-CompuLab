@@ -185,6 +185,7 @@ classDiagram
         -Money _base_rate
         -Money _surcharge_rate
         -Money _total_pay
+        -str _student_id
     }
     class MonthlyClosure {
         -int _year
@@ -249,6 +250,11 @@ classDiagram
     class ReserveMachineUseCase {
         +execute(ReserveMachineCommand) ReserveMachineResult
     }
+    class ManageReservationUseCase {
+        +check_in(CheckInReservationCommand) ManageReservationResult
+        +cancel(CancelReservationCommand) ManageReservationResult
+        +complete(CompleteReservationCommand) ManageReservationResult
+    }
     class ReleaseNoShowReservationsUseCase {
         +execute() ReleaseNoShowResult
     }
@@ -269,10 +275,15 @@ classDiagram
     class RecordAttendanceUseCase {
         +check_in(CheckInCommand) RecordAttendanceResult
         +check_out(CheckOutCommand) RecordAttendanceResult
+        +admin_close_open_record(AdminCloseAttendanceCommand) RecordAttendanceResult
     }
     class CloseMonthUseCase {
         +execute(CloseMonthCommand) CloseMonthResult
         -_load_shifts(records) dict
+    }
+    class UnitOfWork {
+        <<interface>>
+        +transaction() ContextManager
     }
     class ClockPort {
         <<interface>>
@@ -348,7 +359,7 @@ Los servicios de dominio no tienen estado y no reciben puertos: el caso de uso l
 
 ### DTOs (`application/dtos.py`)
 
-Comandos inmutables (`@dataclass(frozen=True)`): `AssignShiftCommand`, `ReserveMachineCommand`, `ChangeMachineStatusCommand`, `CheckInCommand`, `CheckOutCommand`, `CloseMonthCommand`. Resultados: `AssignShiftResult`, `ReserveMachineResult`, `ReleaseNoShowResult`, `MarkUncoveredShiftsResult`, `ChangeMachineStatusResult`, `RecordAttendanceResult`, `CloseMonthResult`. `ExportedPayrollArtifact` y `StudentProfile` están en `ports.py` porque los devuelven puertos.
+Comandos inmutables (`@dataclass(frozen=True)`): `AssignShiftCommand`, `ReserveMachineCommand`, `CheckInReservationCommand`, `CancelReservationCommand`, `CompleteReservationCommand`, `ChangeMachineStatusCommand`, `CheckInCommand`, `CheckOutCommand`, `AdminCloseAttendanceCommand`, `CloseMonthCommand`. Resultados: `AssignShiftResult`, `ReserveMachineResult`, `ManageReservationResult`, `ReleaseNoShowResult`, `MarkUncoveredShiftsResult`, `ChangeMachineStatusResult`, `RecordAttendanceResult`, `CloseMonthResult`. `ExportedPayrollArtifact` y `StudentProfile` están en `ports.py` porque los devuelven puertos. Los resultados de los casos de uso transportan entidades del dominio de forma interna hasta los serializadores del adaptador web (`serializers.py`), que las proyectan a DTOs JSON inmutables sobre HTTP.
 
 ## 4. Clases diseñadas, no programadas
 

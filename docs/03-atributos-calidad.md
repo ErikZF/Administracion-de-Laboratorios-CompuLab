@@ -1,6 +1,6 @@
 # 03. Atributos de calidad
 
-El enunciado (sección 6) pide tres cosas: que el sistema responda siempre rápido, que tenga alta disponibilidad y que las cargas extra de matrícula y finales no lo afecten. Agregamos cuatro atributos que salen de las reglas del negocio: integridad, modificabilidad de tarifas, usabilidad en la puerta y auditabilidad.
+El enunciado exige tres cualidades clave: que el sistema responda siempre rápido, que tenga alta disponibilidad y que las cargas extra de matrícula y finales no lo afecten. Agregamos cuatro atributos que salen de las reglas del negocio: integridad, modificabilidad de tarifas, usabilidad en la puerta y auditabilidad.
 
 Cada escenario sigue las seis partes del modelo del SEI (fuente, estímulo, entorno, artefacto, respuesta, medida). Al final de cada uno separamos lo que ya está implementado de lo que es diseño, y lo que medimos de lo que solo es meta.
 
@@ -20,7 +20,7 @@ Cada escenario sigue las seis partes del modelo del SEI (fuente, estímulo, ento
 - Índices para cada consulta que hacen los casos de uso: `idx_shifts_lab_day`, `idx_shifts_assistant_day`, `idx_reservations_machine_day`, `idx_reservations_student_day`, índice parcial `idx_reservations_active_start` para el barrido de ausencias, `idx_attendance_check_in` para el cierre ([capítulo 15](15-diseno-bd.md)).
 - `statement_timeout` de 5000 ms por conexión (`COMPULAB_DB_STATEMENT_TIMEOUT_MS`): una consulta lenta falla en vez de dejar al usuario esperando.
 - `timeout = 30` s en gunicorn: un worker trabado se reemplaza.
-- Frontend sin dependencias externas en tiempo de ejecución: un JS de unos 115 KB comprimido y un CSS de unos 10 KB comprimido, servidos por el mismo contenedor. Los nombres de archivo llevan hash de contenido y Flask responde con `ETag` y `Last-Modified`, así que el navegador revalida en vez de descargar de nuevo.
+- Frontend sin dependencias externas en tiempo de ejecución: un JS de ~114 KB comprimido (`113.77 kB` gzip) y un CSS de ~24 KB comprimido (`23.89 kB` gzip) según la compilación de Vite, servidos por el mismo contenedor. Los nombres de archivo llevan hash de contenido y Flask responde con `ETag` y `Last-Modified`, así que el navegador revalida en vez de descargar de nuevo.
 - Las respuestas JSON de la API llevan `Cache-Control: no-store`. No ponemos caché de aplicación sobre datos de reservas o turnos: un dato viejo haría que el estudiante vea una máquina libre que ya no lo está.
 
 **Qué medimos.** Con el cliente de pruebas de Flask, en proceso, SQLite y los datos de la demo, en una máquina de desarrollo de 2 núcleos: `GET /api/state` tuvo mediana de 3 ms y p95 de 4,5 ms en 50 llamadas; `POST /api/shifts/assign` (rechazado por permiso) 1,3 ms de mediana. Esto mide el código, no la red ni la concurrencia. No hicimos una prueba de carga con usuarios simultáneos; la meta de p95 < 500 ms queda pendiente de verificar en la infraestructura del TEC.
@@ -66,7 +66,7 @@ Cada escenario sigue las seis partes del modelo del SEI (fuente, estímulo, ento
 - **Tiempos límite:** `statement_timeout`, `connect_timeout` de 5 s y `timeout` de gunicorn evitan que una base lenta acumule solicitudes colgadas.
 - **Sin dependencia en línea de sistemas externos:** el directorio se consulta al reservar a través de `IdentityDirectoryPort`; el adaptador actual es local. El diseño para producción (capítulo 06, ADR-006) pone una caché con vencimiento y un cortacircuitos delante del directorio real.
 
-**Limitaciones conocidas.** Con SQLite, gunicorn fuerza un solo worker. El historial de avisos que se muestra en pantalla vive en memoria de cada proceso; con varias réplicas un usuario podría no ver un aviso generado en otra. No hay limitación de tasa por usuario en la aplicación; quedaría en el proxy del TEC.
+**Limitaciones conocidas.** Con SQLite, gunicorn fuerza un solo worker. Las notificaciones ahora se persisten en SQLite y en PostgreSQL (tabla `notifications`, migración `004_notifications_and_payroll_student_id.sql`), por lo que sobreviven reinicios, se comparten entre múltiples workers de gunicorn y se filtran por `persona_id` autenticado en `GET /api/state`. No hay limitación de tasa por usuario en la aplicación; quedaría en el proxy del TEC.
 
 ## QA-04 Integridad bajo concurrencia
 
@@ -120,15 +120,16 @@ Implementado y revisado en recorridos a 390 px ([capítulo 14](14-diseno-ux-ui.m
 
 ## Funciones de aptitud
 
-Las tres corren en `scripts/check.py` antes de la suite de pruebas; si alguna falla, el script termina con código 1 y el job de CI falla. Cada una tiene una prueba que le planta una violación a propósito (`tests/test_fitness.py`).
+Las cuatro corren en `scripts/check.py` antes de la suite de pruebas; si alguna falla, el script termina con código 1 y el job de CI falla. Cada una tiene una prueba negativa que le planta una violación a propósito (`tests/test_fitness.py`).
 
 | ID | Función (`src/compulab/fitness/checks.py`) | Qué verifica | Prueba con violación plantada |
 | :--- | :--- | :--- | :--- |
-| FF-01 | `check_layer_dependencies` | `domain` no importa `application`, `infrastructure`, `web` ni `fitness`; `application` no importa `infrastructure` ni `web`. Resuelve imports relativos. | `test_ff01_detects_layer_dependency_violation` |
-| FF-02 | `check_domain_purity` | En `domain` y `application` no hay imports de E/S (`os`, `sys`, `pathlib`, `io`, `socket`, `urllib`, `http`, `subprocess`, `sqlite3`, `psycopg`, `psycopg2`, `requests`), ni `open(...)`, ni llamadas a `datetime.now`, `datetime.utcnow`, `date.today` o `time.time`. | `test_ff02_detects_domain_purity_violation` |
-| FF-03 | `check_domain_encapsulation` | En `entities.py` y `value_objects.py`, toda asignación a `self` usa un atributo privado `self._*` (los `Enum` se excluyen). | `test_ff03_detects_public_attribute_encapsulation_violation` |
+| FF-01 | `check_layer_dependencies` | Lista blanca estricta en `domain` (solo `compulab.domain.*` y biblioteca estándar pura); `application` no importa `infrastructure`, `web`, `fitness` ni frameworks web/BD; prohíbe imports dinámicos (`__import__`, `importlib.import_module`) en `domain`/`application`; prohíbe `infrastructure -> web`. Resuelve imports relativos. | `test_ff01_detects_layer_dependency_and_whitelist_violations` |
+| FF-02 | `check_domain_purity` | En `domain` y `application` no hay imports de E/S (`os`, `sys`, `pathlib`, `io`, `socket`, `urllib`, `http`, `subprocess`, `sqlite3`, `psycopg`, `psycopg2`, `requests`, `tempfile`, `shutil`, `glob`, `logging`, `importlib`, `ctypes`, `multiprocessing`, `threading`), ni `open(...)`, ni llamadas al reloj del sistema (`datetime.now/utcnow/today`, `date.today`, `time.time/monotonic/perf_counter/...`), resolviendo alias de importación. | `test_ff02_detects_domain_purity_and_alias_violations` |
+| FF-03 | `check_domain_encapsulation` | En todo `compulab/domain/`, toda asignación a `self` usa un atributo privado `self._*` (los `Enum` se excluyen) y se prohíbe `setattr(...)`. | `test_ff03_detects_public_attribute_and_setattr_across_all_domain_files` |
+| FF-04 | `check_web_uses_use_cases` | Las rutas en `compulab/web/routes.py` deben invocar casos de uso de `application` y nunca llamar directamente `*_repo.save(...)`, `insert(...)` ni `delete(...)`. | `test_ff04_detects_direct_repo_writes_in_web_routes` |
 
-`test_real_codebase_passes_all_fitness_checks` corre las tres sobre el código real.
+`test_real_codebase_passes_all_fitness_checks` corre las cuatro sobre el código real.
 
 | Escenario | Función de aptitud o verificación automática |
 | :--- | :--- |

@@ -13,8 +13,8 @@ La interfaz es una SPA en React 19 y TypeScript (`frontend/src/`) que Flask sirv
 | Acciones reversibles con "Deshacer" en el aviso (cancelar una reserva); las irreversibles con diálogo de confirmación. | Control del usuario sin diálogos innecesarios. | N3 control y libertad |
 | Español neutro con "usted"; inglés completo. Diccionario tipado con más de 400 claves en cada idioma (EN/ES) y el compilador falla si falta una. | El TEC tiene estudiantes de intercambio; un texto sin traducir rompe la consistencia. | N2 lenguaje del usuario, N4 consistencia; WCAG 3.1.1 |
 | Tema claro y oscuro con la misma jerarquía. | Laboratorios con poca luz en la noche y pantallas al sol en el día. | WCAG 1.4.3 en ambos temas |
-| Sin recursos de terceros: fuente del sistema e íconos SVG propios. | Restricción R-03 y carga más rápida en la red del campus. | — |
-| Cada usuario ve solo sus avisos. El servidor los escribe en español; la interfaz reconoce cada uno por su asunto y lo muestra en el idioma elegido. | Privacidad: un estudiante no debe ver las reservas canceladas de otro. Un aviso a medio traducir rompe la consistencia. | N4 consistencia |
+| Sin recursos de terceros: únicamente fuentes del sistema operativo (cero Google Fonts y cero CDN, tanto en `index.html` como en `dist/index.html`) e íconos SVG propios en línea. | Restricción R-03 y carga más rápida en la red del campus. | — |
+| Cada usuario ve solo sus avisos, filtrados en el servidor por el `persona_id` autenticado en `GET /api/state` y persistidos en base de datos (`notifications`, migración `004`). La interfaz reconoce cada aviso por su asunto y lo muestra en el idioma elegido. | Privacidad y consistencia entre reinicios y múltiples workers: un estudiante nunca ve las reservas canceladas de otro. | N4 consistencia |
 
 ## 2. Por rol y caso de uso
 
@@ -22,7 +22,7 @@ La interfaz es una SPA en React 19 y TypeScript (`frontend/src/`) que Flask sirv
 
 El flujo tiene tres pasos con un resumen fijo a un lado (abajo en móvil):
 
-1. **Laboratorio y horario.** Selector de laboratorio con estado "abierto" o "cerrado" ahora (`Lab Rojo`, `Lab Azul`, `Tierra Media` y `Laboratorio Computación`). Selector de fecha que bloquea sábados y domingos (operación lunes a viernes, 07:00–21:00) y avanza al siguiente día hábil si la fecha actual cae en fin de semana. Barra interactiva de horario del día (arrastrable y redimensionable en bloques de 30 min, máx. 2 h) que solo habilita franjas cubiertas por turnos programados.
+1. **Laboratorio y horario.** Selector de laboratorio con estado "abierto" o "cerrado" ahora (`Lab Rojo`, `Lab Azul`, `Tierra Media` en Campus Central Cartago B3 y `Laboratorio Computación` en Campus Tecnológico Local San Carlos). Selector de fecha habilitado de lunes a domingo dentro de la franja `07:00–21:00` (consistente con el dominio `Shift`), permitiendo reservar en cualquier día que cuente con cobertura de turnos programados. Barra interactiva de horario del día (en bloques de 30 min, máx. 2 h) que solo habilita franjas cubiertas por turnos programados.
 2. **Estación.** El plano del laboratorio (`LabFloorplan.tsx`) muestra cada máquina como disponible, su elección, reservada o fuera de servicio. Cada estado combina color, ícono y nombre accesible, así que no depende del color (WCAG 1.4.1).
 3. **Confirmar.** Una lista de verificación en vivo repite las reglas con su estado (cumple o no) antes del botón.
 
@@ -50,7 +50,7 @@ Objetivos táctiles de 40 a 56 px (WCAG 2.5.5 es AAA; lo tomamos como referencia
 - Indicador de horas contra el tope semanal con texto descriptivo.
 - Chips con los bloques de disponibilidad declarados. Si el bloque está fuera, aparece una casilla explícita en la que el coordinador confirma que el asistente aceptó cubrir ese horario fuera de su disponibilidad declarada (CU04-POS-3).
 - Lista de verificación: permiso, activo, traslape (nombra el turno en conflicto), tope y disponibilidad.
-- Aviso cuando el turno empieza a las 18:00 o después por recargo nocturno; los sábados y domingos quedan bloqueados en el calendario semanal y en la validación del formulario (operación lunes a viernes).
+- Aviso cuando el turno empieza a las 18:00 o después o cae en sábado/domingo por recargo (RN-15); los 7 días de la semana (`07:00–21:00`) están habilitados en el calendario semanal y en el formulario, permitiendo programar turnos de fin de semana.
 - El coordinador de laboratorio solo ve su laboratorio; el de soporte tiene un selector con los cuatro.
 - En móvil, el calendario pasa a una agenda por día.
 
@@ -59,10 +59,10 @@ Heurísticas: N1, N5, N6, N7 (el coordinador de soporte cambia de laboratorio si
 ### 2.4 Coordinador de soporte: cerrar el mes (CU-12)
 
 - Lista de meses con su estado: cerrado, listo para cerrar, con marcas abiertas, en curso o sin marcas. Cada estado dice qué falta (N1, N9).
-- Tarjeta con las tarifas A y B y el porcentaje de recargo vigentes.
-- Vista previa estimada que replica en el cliente el cálculo del tope semanal; en las pruebas coincidió con el cierre oficial.
-- El botón de cerrar es rojo y abre un diálogo que advierte que el cierre es definitivo y exige marcar "Entiendo que el cierre es definitivo y no se puede deshacer" (N5, N3).
-- El resultado aparece como "Definitivo", con alerta de las horas sobre el tope que se avisaron a soporte, vista previa del CSV en una tabla con `caption` y `scope`, y el botón de descarga para Becas.
+- Tarjeta con la política tarifaria vigente (`TariffPolicyDTO`: tarifas A y B por hora en colones y porcentaje de recargo).
+- Vista previa de pago estimado por asistente y monto total en colones antes de cerrar, replicando las reglas de recargo y tope semanal.
+- El botón de cerrar es rojo y abre un diálogo modal de confirmación que advierte que el cierre es definitivo y exige confirmar explícitamente `"Entiendo que el cierre es definitivo"` (N5, N3).
+- El resultado aparece como "Definitivo", mostrando el desglose por línea y total en colones (`CRC`), alerta de las horas sobre el tope que se avisaron a soporte, vista previa del CSV en una tabla con `caption` y `scope`, y el botón de descarga para Becas.
 
 ## 3. Accesibilidad (WCAG 2.1 AA)
 
@@ -71,7 +71,7 @@ Heurísticas: N1, N5, N6, N7 (el coordinador de soporte cambia de laboratorio si
 | 1.3.1 Información y relaciones | Etiquetas `<label>` en todos los campos; tablas con `caption` y `th scope`; en móvil las tablas pasan a tarjetas apiladas sin perder los encabezados. |
 | 1.4.1 Uso del color | Estados de máquina y de reglas con ícono y texto además del color. |
 | 1.4.3 Contraste mínimo | Texto con contraste de 4,5:1 o más en tema claro y oscuro. |
-| 2.1.1 Teclado | Todo se opera con teclado; las pestañas siguen el patrón WAI-ARIA con flechas, Inicio y Fin; los diálogos cierran con Escape. |
+| 2.1.1 Teclado | Todo se opera con teclado; las pestañas (`role="tablist"`) siguen el patrón WAI-ARIA con `ArrowLeft`, `ArrowRight`, `Home` y `End`; los diálogos cierran con Escape. |
 | 2.4.1 Saltar bloques | Enlace "Saltar al contenido principal" al inicio (`App.tsx`). |
 | 2.4.2 Título de página | `document.title` cambia con la vista (`<vista> · CompuLab`). |
 | 2.4.7 Foco visible | Contorno de 3 px con `:focus-visible` en todos los controles. |
@@ -86,7 +86,7 @@ Heurísticas: N1, N5, N6, N7 (el coordinador de soporte cambia de laboratorio si
 - Recorridos completos de los tres casos de uso y del asistente en la puerta sin errores en la consola del navegador.
 - Recorrido solo con teclado en las cinco vistas.
 - Revisión de contraste de textos, bordes de controles y estados en ambos temas.
-- Tamaño del bundle: unos 110 KB de JavaScript y 24 KB de CSS comprimidos con gzip.
+- Tamaño del bundle compilado con Vite: `113.77 kB` de JavaScript (~114 KB) y `23.89 kB` de CSS (~24 KB) comprimidos con gzip.
 
 No hicimos pruebas con usuarios reales ni con lector de pantalla completo; quedan como trabajo pendiente.
 

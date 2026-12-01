@@ -4,21 +4,21 @@ Cada fila une un requerimiento o regla con el código que lo implementa, las pru
 
 ## 1. Inventario de pruebas
 
-`PYTHONPATH=src python scripts/check.py` corre FF-01 a FF-03 y después 128 pruebas `unittest`. Las 17 de `test_postgres_repos.py` se saltan si no existe `COMPULAB_TEST_DATABASE_URL`; en el CI corren contra PostgreSQL 14 y el job falla si alguna se salta.
+`PYTHONPATH=src python scripts/check.py` corre FF-01 a FF-04 y después 153 pruebas `unittest`. Las 18 de `test_postgres_repos.py` se saltan si no existe `COMPULAB_TEST_DATABASE_URL`; en el CI corren contra PostgreSQL 14 y el job falla si alguna se salta.
 
 | Archivo | Pruebas | Qué cubre | Dobles o base |
 | :--- | :---: | :--- | :--- |
-| `test_cu04_assign_shift.py` | 11 | Contrato de CU-04 | Repositorios en memoria, `SpyNotificationAdapter` |
-| `test_cu09_reserve_machine.py` | 11 | Contrato de CU-09 | Memoria, `FakeClock`, `FakeIdentityDirectory`, spy |
-| `test_cu12_close_month.py` | 14 | Contrato de CU-12 y formato del CSV | Memoria, `FakeClock`, `CsvBecasFileExporter`, spy |
-| `test_uncovered_shifts.py` | 8 | Turnos que terminan sin marca (`MarkUncoveredShiftsUseCase`) | Memoria, `FakeClock`, spy |
-| `test_domain.py` | 9 | Objetos de valor, entidades, servicios | Ninguno |
-| `test_use_cases.py` | 13 | Los tres casos de uso encadenados, cambio de estado de máquinas (8) y marcas de asistencia (4) | Memoria, `FakeClock`, spy |
-| `test_fitness.py` | 4 | FF-01 a FF-03 con violaciones plantadas | Directorios temporales |
-| `test_web_api.py` | 26 | API HTTP | SQLite en memoria o archivo temporal |
-| `test_platform.py` | 15 | Configuración, salud, cabeceras, migraciones, reloj | SQLite en memoria |
-| `test_postgres_repos.py` | 17 | Adaptador PostgreSQL, restricciones, paridad | PostgreSQL 14 real |
-| **Total** | **128** | | |
+| `test_cu04_assign_shift.py` | 11 | Contrato de CU-04 | Repositorios en memoria, `InMemoryNotificationAdapter` |
+| `test_cu09_reserve_machine.py` | 11 | Contrato de CU-09 | Memoria, `FakeClock`, `StaticIdentityDirectory`, spy |
+| `test_cu12_close_month.py` | 16 | Contrato de CU-12, formato CSV y sanitización contra fórmulas | Memoria, `FakeClock`, `CsvBecasFileExporter`, spy |
+| `test_uncovered_shifts.py` | 10 | Turnos que terminan sin marca (`MarkUncoveredShiftsUseCase`) y protección contra no-show sin asistente (A8) | Memoria, `FakeClock`, spy |
+| `test_domain.py` | 12 | Objetos de valor, entidades, invariantes, horarios `07:00–21:00`, redondeo único y servicios | Ninguno |
+| `test_use_cases.py` | 19 | Casos de uso encadenados, `ManageReservationUseCase` (C3), cambio de estado de máquinas, marcas de asistencia (C2), cierre administrativo (M9) e `insert` estricto | Memoria, `FakeClock`, spy |
+| `test_fitness.py` | 5 | FF-01 a FF-04 con violaciones plantadas y verificación sobre el código real | Directorios temporales |
+| `test_web_api.py` | 34 | API HTTP, tokens Bearer (A1), impersonación 403, notificaciones por usuario (A7), A8, C1, C2, C3, M9 | SQLite en memoria o archivo temporal |
+| `test_platform.py` | 17 | Configuración, producción sin endpoints demo (A2), `UnitOfWork`, FKs SQLite, notificaciones, salud, cabeceras, migraciones, reloj | SQLite en memoria |
+| `test_postgres_repos.py` | 18 | Adaptador PostgreSQL, restricciones, `notifications`, `INSERT` estricto (A3), paridad | PostgreSQL 14 real |
+| **Total** | **153** | | |
 
 ## 2. Contratos: poscondiciones y extensiones
 
@@ -58,17 +58,17 @@ Recorrido completo de los tres: `test_end_to_end_shift_reservation_noshow_and_mo
 | RF-03 | `domain/entities.py`: `Assistant.resign`, `Assistant.dismiss`, `Assistant.assert_active` | `test_coordinator_and_assistant_invariants`, `test_cu04_ext2_rejects_inactive_resigned_or_dismissed_assistant` |
 | RF-04 | `Assistant.update_weekly_cap` | `test_coordinator_and_assistant_invariants` |
 | RF-05 | `application/use_cases.py`: `AssignShiftUseCase.execute`; `domain/services.py`: `ShiftAssignmentDomainService.assign_shift`; `web/routes.py`: `assign_shift` | Tests de CU-04 (sección 2), `test_shift_assignment_rules`, `test_assign_shift_success_and_error_mappings`, `test_assign_shift_that_starts_in_the_past_is_rejected`, `test_assistant_accepted_override_must_be_a_json_boolean` |
-| RF-07 | `application/use_cases.py`: `RecordAttendanceUseCase.check_in`, `check_out` (solo en turnos `SCHEDULED` del asistente); `AttendanceRecord.close_attendance`; `web/routes.py`: `mark_attendance` | `RecordAttendanceUseCaseTests` (4 pruebas), `test_attendance_mark_clock_advance_and_reset`, `test_attendance_mark_input_and_not_found_errors`, `test_checkout_in_the_same_minute_returns_attendance_too_short`, `test_attendance_by_month_and_assistant` |
-| RF-08 | `application/use_cases.py`: `MarkUncoveredShiftsUseCase.execute`; `Shift.mark_uncovered`; `ShiftRepository.list_scheduled_ended_by`; `domain/services.py`: `is_slot_covered`; `web/seed.py`: `settle_expired_reservations`. El listado de turnos sin asignar sigue en diseño (CU-07) | `tests/test_uncovered_shifts.py` (8 pruebas), `test_shift_ending_without_checkin_becomes_uncovered_and_notifies`, `test_api_parity_with_sqlite` |
+| RF-07 | `application/use_cases.py`: `RecordAttendanceUseCase.check_in`, `check_out`, `admin_close_open_record` (ventana `[inicio - 15 min, fin)`, asistente activo, cierre administrativo con motivo); `AttendanceRecord.close_attendance`; `web/routes.py`: `mark_attendance`, `admin_close_attendance` | `test_check_in_rejects_too_early_too_late_inactive_closed_month_and_duplicate_shift`, `test_admin_close_open_record_by_authorized_coordinator`, `test_c2_early_and_inactive_assistant_attendance_checkin_rejected`, `test_m9_admin_close_open_attendance_record`, `test_attendance_mark_clock_advance_and_reset`, `test_attendance_mark_input_and_not_found_errors`, `test_checkout_in_the_same_minute_returns_attendance_too_short`, `test_attendance_by_month_and_assistant` |
+| RF-08 | `application/use_cases.py`: `MarkUncoveredShiftsUseCase.execute`; `Shift.mark_uncovered`; `ShiftRepository.list_scheduled_ended_by`; `domain/services.py`: `is_slot_covered`; `web/seed.py`: `settle_expired_reservations`. El listado de turnos sin asignar sigue en diseño (CU-07) | `tests/test_uncovered_shifts.py` (10 pruebas), `test_shift_ending_without_checkin_becomes_uncovered_and_notifies`, `test_api_parity_with_sqlite` |
 | RF-09 | `MachineReservationDomainService._is_lab_open_during`; `web/serializers.py`: `build_state_payload` (`is_open_now`) | `test_cu09_pos1b_accepts_slot_covered_by_contiguous_shifts`, `test_cu09_ext2_rejects_reservation_when_lab_is_closed_or_shift_partial`, `test_get_state_returns_seeded_snapshot_with_no_store_header` |
-| RF-10 | `application/use_cases.py`: `ChangeMachineStatusUseCase` (`execute`, `mark_out_of_service`, `mark_repaired`; solo el asistente de turno en ese laboratorio la saca de servicio); `Machine.mark_out_of_service`, `Machine.mark_repaired`, `Reservation.cancel_by_system`; `web/routes.py`: `toggle_machine_status` | `ChangeMachineStatusUseCaseTests` (8 pruebas), `test_toggle_machine_status`, `test_toggle_machine_status_only_by_the_on_duty_assistant_or_a_coordinator`, `test_out_of_service_cancels_only_pending_reservations_and_notifies` |
-| RF-11 | `ReserveMachineUseCase.execute`; `MachineReservationDomainService.reserve_machine`; `web/routes.py`: `create_reservation` | Tests de CU-09 (sección 2), `test_machine_reservation_rules`, `test_reservations_lifecycle_noshows_checkin_cancel` |
-| RF-12 | `ReleaseNoShowReservationsUseCase.execute`; `Reservation.is_no_show`, `release_no_show`, `check_in`; `web/seed.py`: `settle_expired_reservations` | `test_cu09_pos3_releases_noshow_reservation_after_15_minutes`, `test_reservation_lifecycle_and_no_show`, `test_noshow_is_released_automatically_after_grace_period`, `test_machines_reservations_and_noshow_scan` |
+| RF-10 | `application/use_cases.py`: `ChangeMachineStatusUseCase` (`execute`, `mark_out_of_service`, `mark_repaired`; solo el asistente de turno en ese laboratorio la saca de servicio); `Machine.mark_out_of_service`, `Machine.mark_repaired`, `Reservation.cancel_by_system`; `web/routes.py`: `toggle_machine_status` | `test_on_duty_assistant_marks_out_of_service_cancelling_future_pending_reservations`, `test_inactive_assistant_cannot_change_machine_status`, `test_toggle_machine_status`, `test_toggle_machine_status_only_by_the_on_duty_assistant_or_a_coordinator`, `test_out_of_service_cancels_only_pending_reservations_and_notifies` |
+| RF-11 | `ReserveMachineUseCase.execute`; `ManageReservationUseCase`; `MachineReservationDomainService.reserve_machine`; `web/routes.py`: `create_reservation` | Tests de CU-09 (sección 2), `test_machine_reservation_rules`, `test_reservations_lifecycle_noshows_checkin_cancel`, `test_check_in_authorization_and_early_window`, `test_cancel_and_complete_authorization`, `test_c3_reservation_checkin_guards_and_authorization` |
+| RF-12 | `ReleaseNoShowReservationsUseCase.execute` (verifica cobertura con marca para no culpar al estudiante cuando el turno quedó sin asistente); `Reservation.is_no_show`, `release_no_show`, `check_in`; `web/seed.py`: `settle_expired_reservations` | `test_cu09_pos3_releases_noshow_reservation_after_15_minutes`, `test_reservation_lifecycle_and_no_show`, `test_noshow_is_released_automatically_after_grace_period`, `test_noshow_release_does_not_blame_student_when_shift_has_no_checkin`, `test_noshow_release_still_releases_when_assistant_checked_in`, `test_a8_overdue_reservation_with_uncovered_shift_cancelled_not_noshow`, `test_machines_reservations_and_noshow_scan` |
 | RF-13 | Parcial: `build_state_payload` (`weekly_reserved_hours`, `out_of_service_count`, `weekly_occupancy_percent`) | `test_get_state_returns_seeded_snapshot_with_no_store_header` |
-| RF-14 | `CloseMonthUseCase.execute`, `CloseMonthUseCase._load_shifts`; `PayrollConsolidationDomainService.consolidate_month`, `_prior_week_hours`; `web/routes.py`: `close_payroll_month` | Tests de CU-12 (sección 2), `test_payroll_consolidation_weekly_cap_and_surcharge`, `test_payroll_prior_week_records_consume_cap_but_are_not_paid`, `test_payroll_close_and_export` |
-| RF-15 | `infrastructure/exporters.py`: `CsvBecasFileExporter.export_monthly_payroll`; `web/routes.py`: `export_payroll` (regenera el CSV desde el cierre guardado si el proceso no lo tiene) | `test_cu12_pos4_exports_becas_csv_artifact_with_consolidated_totals`, `test_payroll_close_and_export`, `test_payroll_export_works_after_restart_from_the_stored_closure`, `test_workers_share_state_through_the_database` |
-| RF-16 | `domain/value_objects.py`: `TariffPolicy`; `TariffPolicyRepository.get_effective_for` | `test_availability_and_money_and_tariff`, `test_cu12_ext3_rejects_closing_when_no_tariff_policy_exists`, `test_tariff_policy_effective_date` |
-| RF-17 | `web/auth.py`: `authenticate_user`; `web/routes.py`: `login` | `test_auth_login_success_and_invalid_credentials`, `test_students_credentials_and_meta` |
+| RF-14 | `CloseMonthUseCase.execute`, `CloseMonthUseCase._load_shifts`; `PayrollConsolidationDomainService.consolidate_month`, `_prior_week_hours`; `web/routes.py`: `close_payroll_month` | Tests de CU-12 (sección 2), `test_cu12_ext4_rejects_closing_when_open_attendance_in_previous_month_straddling_week`, `test_payroll_consolidation_weekly_cap_and_surcharge`, `test_payroll_prior_week_records_consume_cap_but_are_not_paid`, `test_payroll_close_and_export` |
+| RF-15 | `infrastructure/exporters.py`: `CsvBecasFileExporter.export_monthly_payroll` (incluye `period`, `student_id`, neutralización de fórmulas y `# TOTAL`); `web/routes.py`: `export_payroll` | `test_cu12_pos4_exports_becas_csv_artifact_with_consolidated_totals`, `test_becas_csv_neutralizes_formula_injection`, `test_payroll_close_and_export`, `test_payroll_export_works_after_restart_from_the_stored_closure`, `test_workers_share_state_through_the_database` |
+| RF-16 | `domain/value_objects.py`: `TariffPolicy`; `TariffPolicyRepository.get_effective_for` | `test_availability_and_money_and_tariff`, `test_tariff_policy_hash_and_single_rounding`, `test_cu12_ext3_rejects_closing_when_no_tariff_policy_exists`, `test_tariff_policy_effective_date` |
+| RF-17 | `web/auth.py`: `authenticate_user`, `issue_auth_token`, `verify_auth_token`; `web/routes.py`: `login`, `_require_auth`, `_check_impersonation` | `test_auth_login_success_and_invalid_credentials`, `test_unauthenticated_protected_endpoints_return_401`, `test_impersonation_returns_403_authorization_error`, `test_students_credentials_and_meta` |
 
 ## 4. Reglas de negocio
 
@@ -92,17 +92,17 @@ Recorrido completo de los tres: `test_end_to_end_shift_reservation_noshow_and_mo
 | RN-17 | `MonthlyClosure` sin métodos de cambio; `CloseMonthUseCase` rechaza recierre; `MarkUncoveredShiftsUseCase` no toca turnos de un mes cerrado | `trg_monthly_closures_immutable`, `trg_payroll_lines_immutable`, `trg_shifts_closed_month`, `trg_attendance_closed_month`, `monthly_closures_pkey` | `test_cu12_ext1_rejects_reclosing_already_closed_month`, `test_closed_month_is_immutable`, `test_workers_share_state_through_the_database`, `test_shifts_of_a_closed_month_are_not_corrected` |
 | RN-18 | `CloseMonthUseCase.execute` (primer día del mes siguiente) | — | `test_cu12_ext2_rejects_closing_before_first_day_of_next_month` |
 
-## 5. Requisitos del núcleo ejecutable (enunciado 9.B)
+## 5. Requisitos del núcleo ejecutable (alcance de implementación)
 
 | Requisito | Dónde se cumple | Verificación |
 | :--- | :--- | :--- |
 | Tres casos de uso de punta a punta | `AssignShiftUseCase`, `ReserveMachineUseCase`, `CloseMonthUseCase`; rutas y pantallas | Sección 2; `test_end_to_end_shift_reservation_noshow_and_month_closure` |
-| Invariantes en el constructor y atributos privados | `domain/entities.py`, `domain/value_objects.py` | FF-03; `test_timeslot_invariants_and_helpers`, `test_availability_and_money_and_tariff`, `test_coordinator_and_assistant_invariants` |
+| Invariantes en el constructor y atributos privados | `domain/entities.py`, `domain/value_objects.py` | FF-03; `test_timeslot_invariants_and_helpers`, `test_availability_and_money_and_tariff`, `test_coordinator_and_assistant_invariants`, `test_machine_state_conflict_and_reservation_early_checkin_and_shift_hours` |
 | Nada de modelo anémico | Transiciones en `Reservation`, `Shift`, `Assistant`, `Machine`; reglas en los servicios de dominio | `test_reservation_lifecycle_and_no_show`, `test_shift_assignment_rules` |
-| Dependencias externas como interfaces inyectadas | `domain/ports.py` (`Protocol`); constructores en `use_cases.py` | FF-01, FF-02 |
+| Dependencias externas como interfaces inyectadas | `domain/ports.py` (`Protocol`, incluido `UnitOfWork`); constructores en `use_cases.py` | FF-01, FF-02, FF-04 |
 | Pruebas con dobles, no con base de datos | `in_memory_repos.py`, `fake_clock.py`, `notifications.py`, `directory.py` | Archivos `test_cu04_*`, `test_cu09_*`, `test_cu12_*` |
-| Dos funciones de aptitud que fallan el build, cada una con su violación plantada | `fitness/checks.py`, `scripts/check.py` | `test_ff01_detects_layer_dependency_violation`, `test_ff02_detects_domain_purity_violation`, `test_ff03_detects_public_attribute_encapsulation_violation`, `test_real_codebase_passes_all_fitness_checks` |
-| README de diez líneas o menos | `README.md` (8 líneas) | Comandos probados en un entorno virtual nuevo |
+| Funciones de aptitud que fallan el build, cada una con su violación plantada | `fitness/checks.py`, `scripts/check.py` (FF-01 a FF-04) | `test_ff01_detects_layer_dependency_and_whitelist_violations`, `test_ff02_detects_domain_purity_and_alias_violations`, `test_ff03_detects_public_attribute_and_setattr_across_all_domain_files`, `test_ff04_detects_direct_repo_writes_in_web_routes`, `test_real_codebase_passes_all_fitness_checks` |
+| README conciso y ejecutable | `README.md` (34 líneas) | Comandos probados en un entorno virtual nuevo (`--demo-clock` y modo reloj real) |
 | Pantallas con criterios de UX/UI | `frontend/src/views/` | [Capítulo 14](14-diseno-ux-ui.md) |
 
 ## 6. Atributos de calidad y restricciones
@@ -121,8 +121,8 @@ Recorrido completo de los tres: `test_end_to_end_shift_reservation_noshow_and_mo
 | R-03 Código abierto, sin nube externa | Dependencias libres fijadas; sin CDN; GitHub solo para CI/CD | `requirements.txt`, `frontend/package.json`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.github/dependabot.yml` | Revisión de licencias (capítulo 04) |
 | Configuración por entorno | `Settings.from_env` | `web/config.py`, `.env.example` | `test_defaults_without_environment`, `test_production_postgres_configuration`, `test_invalid_values_fail_fast` |
 | Versión única | `compulab.__version__` | `src/compulab/__init__.py`, `release.yml` | `test_version_is_semver`; el job `image` compara la etiqueta con la versión |
-| Seguridad básica | Cabeceras, CSP solo `'self'` en producción, límite de cuerpo, booleanos JSON estrictos, endpoints de demo apagables | `web/app.py`, `web/routes.py` | `test_basic_security_headers_and_request_id`, `test_production_csp_cors_and_demo_endpoint_gate`, `test_oversized_body_returns_json_413`, `test_real_clock_rejects_clock_advance`, `test_assistant_accepted_override_must_be_a_json_boolean` |
-| Migraciones bien formadas | Nombres `NNN_descripcion.sql`, sin duplicados | `infrastructure/migrations.py` | `test_repository_migrations_are_well_formed`, `test_invalid_and_duplicate_filenames_are_rejected` |
+| Seguridad básica | Tokens Bearer firmados (`itsdangerous`), cabeceras, CSP solo `'self'` en producción, límite de cuerpo, booleanos JSON estrictos, endpoints de demo apagados por defecto en producción | `web/app.py`, `web/auth.py`, `web/routes.py` | `test_basic_security_headers_and_request_id`, `test_production_csp_cors_and_demo_endpoint_gate`, `test_production_defaults_disable_demo_endpoints_and_demo_staff`, `test_unauthenticated_protected_endpoints_return_401`, `test_impersonation_returns_403_authorization_error`, `test_oversized_body_returns_json_413`, `test_real_clock_rejects_clock_advance`, `test_assistant_accepted_override_must_be_a_json_boolean` |
+| Migraciones bien formadas | Nombres `NNN_descripcion.sql`, sin duplicados (001 a 004) | `infrastructure/migrations.py`, `db/migrations/` | `test_repository_migrations_are_well_formed`, `test_invalid_and_duplicate_filenames_are_rejected` |
 
 ## 7. Pruebas que no aparecen arriba
 
@@ -130,6 +130,11 @@ Recorrido completo de los tres: `test_end_to_end_shift_reservation_noshow_and_mo
 | :--- | :--- | :--- |
 | `test_postgres_url_detection`, `test_redact_url_hides_password` | `test_platform.py` | Selección de backend y que la contraseña no llegue a los logs |
 | `test_clock_can_be_set_to_exact_datetime` | `test_platform.py` | `iso_datetime` en `POST /api/clock/advance` |
+| `test_uow_transaction_insert_fks_notifications_and_payroll_student_id` | `test_platform.py` | Transacciones `UnitOfWork`, claves foráneas SQLite, persistencia de notificaciones y `student_id` en planilla |
+| `test_notifications_and_strict_insert_duplicate_rejection` | `test_postgres_repos.py` | Notificaciones persistentes en PostgreSQL (`004`) y rechazo de IDs duplicados en `INSERT` estricto (A3, A7) |
+| `test_a7_notifications_scoped_and_persist_across_restarts` | `test_web_api.py` | Notificaciones filtradas por `persona_id` autenticado y persistentes entre reinicios (A7) |
+| `test_c1_seed_false_and_real_clock_demo_staff_false` | `test_web_api.py` | Arranque limpio con `COMPULAB_SEED=false` y reloj real sin turnos demo salvo `COMPULAB_DEMO_STAFF=true` (C1) |
+| `test_in_memory_insert_rejects_duplicate_id` | `test_use_cases.py` | Rechazo de IDs duplicados en `insert` de repositorios en memoria (A3) |
 | `test_cors_preflight_and_headers_for_vite_origins`, `test_unmatched_api_route_returns_json_404_never_html`, `test_malformed_and_non_object_json_return_400` | `test_web_api.py` | Convenciones del [contrato de la API](../contracts/api-contract.md) |
 | `test_spa_serving_with_and_without_dist_build` | `test_web_api.py` | Servido de la SPA |
 | `test_sqlite_persistence_across_app_restarts` | `test_web_api.py` | Los datos sobreviven un reinicio con SQLite |

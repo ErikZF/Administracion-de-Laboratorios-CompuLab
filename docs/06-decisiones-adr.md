@@ -4,17 +4,18 @@ Cada ADR tiene contexto, decisión, alternativas y consecuencias. Todas están a
 
 | ID | Decisión | Relacionado con |
 | :--- | :--- | :--- |
-| ADR-001 | Monolito modular con arquitectura hexagonal y DDD táctico | QA-04, QA-05, FF-01..03 |
+| ADR-001 | Monolito modular con arquitectura hexagonal y DDD táctico | QA-04, QA-05, FF-01..04 |
 | ADR-002 | Python + Flask en el backend, React + TypeScript en el frontend | R-03 |
-| ADR-003 | Doble defensa contra traslapes: dominio y restricciones de la base | QA-04, RN-01, RN-02, RN-12 |
+| ADR-003 | Doble defensa contra traslapes e IDs basados en UUID4 + `INSERT` estricto | QA-04, RN-01, RN-02, RN-12 |
 | ADR-004 | Tarifa como dato con vigencia y cierre de mes inmutable | QA-05, QA-07, RN-17 |
 | ADR-005 | Dependencias externas como `Protocol` en `compulab.domain.ports` | FF-01, FF-02 |
-| ADR-006 | Aislamiento frente a picos y frente al directorio | QA-02, QA-03 |
+| ADR-006 | Aislamiento frente a picos, tokens Bearer firmados y directorio | QA-02, QA-03 |
 | ADR-007 | Contenedores, Docker Compose y gunicorn en producción | R-01, QA-02, QA-03 |
 | ADR-008 | PostgreSQL 14 en producción, SQLite solo en desarrollo y pruebas | R-02, QA-04 |
 | ADR-009 | CI/CD con GitHub Actions y publicación de imágenes en GHCR | R-03 |
 | ADR-010 | Migraciones versionadas en archivos SQL | R-02, QA-02 |
 | ADR-011 | Reglas de planilla: recargo por inicio del turno y tope en semanas que cruzan de mes | RN-15, RN-16 |
+| ADR-012 | `UnitOfWork` transaccional, `ManageReservationUseCase`, contenedor tipado por protocolos y notificaciones persistentes | QA-04, QA-07, FF-04 |
 
 ---
 
@@ -36,7 +37,7 @@ Cada ADR tiene contexto, decisión, alternativas y consecuencias. Todas están a
 
 **Contexto.** Todo debe ser código abierto (R-03). El equipo conoce Python y React. Las funciones de aptitud necesitan analizar el código fuente.
 
-**Decisión.** Python 3.12 con Flask 3 y la biblioteca estándar para pruebas (`unittest`) y análisis (`ast`). Frontend con React 19, TypeScript 5.7 y Vite 6, sin bibliotecas de componentes.
+**Decisión.** Python 3.12 con Flask 3 y la biblioteca estándar para pruebas (`unittest`) y análisis (`ast`). Frontend con React 19, TypeScript 7 y Vite 8, sin bibliotecas de componentes.
 
 **Alternativas.**
 - Java con Spring Boot. Viable y libre, pero más pesado para el tamaño del proyecto y el tiempo disponible.
@@ -46,26 +47,27 @@ Cada ADR tiene contexto, decisión, alternativas y consecuencias. Todas están a
 
 ---
 
-## ADR-003 Doble defensa contra traslapes
+## ADR-003 Doble defensa contra traslapes e IDs basados en UUID4 + `INSERT` estricto
 
-**Contexto.** Dos coordinadores pueden asignar a la vez turnos traslapados al mismo asistente, o dos estudiantes reservar la misma máquina. Si cada solicitud lee, valida y escribe por separado, las dos pasan la validación (condición de carrera entre la verificación y la escritura). Con varios workers o réplicas, un candado en memoria no alcanza.
+**Contexto.** Dos coordinadores pueden asignar a la vez turnos traslapados al mismo asistente, o dos estudiantes reservar la misma máquina. Si cada solicitud lee, valida y escribe por separado, las dos pasan la validación (condición de carrera entre la verificación y la escritura). Además, los identificadores secuenciales calculados en memoria colisionan entre múltiples workers de gunicorn si el repositorio hace *upsert* ciego (`ON CONFLICT DO UPDATE`).
 
 **Decisión.**
 1. Las reglas completas se validan en el dominio (`ShiftAssignmentDomainService`, `MachineReservationDomainService`), con errores claros.
 2. En PostgreSQL, las reglas que se pueden expresar como restricciones también están en la base: `ex_shifts_assistant_no_overlap` y `ex_reservations_machine_no_overlap` (`EXCLUDE USING gist` con `btree_gist`), `uq_reservations_one_occupying_per_student` (índice único parcial) y `ck_reservations_max_two_hours`. `translate_db_error` convierte la violación en la misma excepción de dominio, que la API responde con 409.
-3. Dentro de un proceso, las solicitudes que modifican estado se serializan con un candado del runtime.
+3. Los identificadores nuevos de turnos, reservas y marcas de asistencia se generan con UUID4 (`SH-<12HEX>`, `RES-<12HEX>`, `AR-<12HEX>`) y las creaciones usan `INSERT` estricto (`insert(...)`, sin *upsert* ciego), eliminando condiciones de carrera por colisión de ID entre workers.
+4. Dentro de un proceso, las solicitudes que modifican estado se serializan con un candado del runtime.
 
 **Alternativas.**
 - Aislamiento `SERIALIZABLE` en todas las transacciones. Descartado como único mecanismo: más reintentos que manejar y no documenta la regla en el esquema.
 - Candados en un servicio externo (Redis). Descartado: otro contenedor que operar, y si el candado vence se puede guardar un traslape.
 
-**Consecuencias.** Las reglas de traslape quedan escritas dos veces (Python y SQL); las pruebas `IntegrityConstraintTests` verifican que la base las aplica. El tope semanal de Becas y la apertura del laboratorio no se pueden expresar como restricción simple, así que dependen del dominio y del candado por proceso; con varias réplicas, dos asignaciones simultáneas al mismo asistente en turnos distintos podrían sumar más que el tope. Se documenta como riesgo aceptado: la asignación la hacen pocos coordinadores y al inicio del semestre.
+**Consecuencias.** Las reglas de traslape quedan escritas dos veces (Python y SQL); las pruebas `IntegrityConstraintTests` verifican que la base las aplica. Los IDs UUID4 + `INSERT` estricto impiden sobrescribir silenciosamente registros existentes entre workers. El tope semanal de Becas y la apertura del laboratorio no se pueden expresar como restricción simple, así que dependen del dominio y del candado por proceso; con varias réplicas, dos asignaciones simultáneas al mismo asistente en turnos distintos podrían sumar más que el tope. Se documenta como riesgo aceptado: la asignación la hacen pocos coordinadores y al inicio del semestre.
 
 ---
 
 ## ADR-004 Tarifa como dato con vigencia y cierre de mes inmutable
 
-**Contexto.** Las tarifas y el porcentaje de recargo cambian casi cada semestre y con poco aviso (enunciado 5.2). Un mes cerrado no se recalcula ni se corrige (5.3).
+**Contexto.** Las tarifas y el porcentaje de recargo cambian casi cada semestre y con poco aviso (enunciado — cálculo de planilla). Un mes cerrado no se recalcula ni se corrige (enunciado — cierre mensual).
 
 **Decisión.**
 1. `TariffPolicy` es un objeto de valor (`policy_id`, `effective_from`, `rate_cat_a`, `rate_cat_b`, `surcharge_percent`). `TariffPolicyRepository.get_effective_for(fecha)` devuelve la última vigente. Cambiar una tarifa es insertar una política nueva.
@@ -76,7 +78,7 @@ Cada ADR tiene contexto, decisión, alternativas y consecuencias. Todas están a
 - Tarifas en el código o en variables de entorno. Descartado: un cambio de tarifa no debe requerir redespliegue (QA-05).
 - Recalcular meses viejos con la tarifa nueva. Descartado: contradice el enunciado.
 
-**Consecuencias.** Un error en un mes cerrado se corrige fuera del sistema, como pide el enunciado. `POST /api/reset` de la demo usa `TRUNCATE`, que no dispara triggers por fila; por eso se apaga en producción con `COMPULAB_DEMO_ENDPOINTS=false`.
+**Consecuencias.** Un error en un mes cerrado se corrige fuera del sistema, como pide el enunciado. `POST /api/reset` de la demo usa `TRUNCATE`, que no dispara triggers por fila; por eso `COMPULAB_DEMO_ENDPOINTS` es `false` por defecto en producción y en `.env.example`, deshabilitando `/api/reset` y `/api/clock/advance` fuera de desarrollo.
 
 ---
 
@@ -90,24 +92,25 @@ Cada ADR tiene contexto, decisión, alternativas y consecuencias. Todas están a
 - Clases abstractas (`abc.ABC`). Funcionan igual, pero obligan a los adaptadores a heredar; con `Protocol` basta con tener los métodos.
 - Puertos en `compulab.application`. Descartado: los repositorios devuelven entidades del dominio y el contrato pertenece al dominio.
 
-**Consecuencias.** `FakeClock`, `SpyNotificationAdapter`, `FakeIdentityDirectory` y los repositorios en memoria sirven como dobles. FF-02 hace cumplir que nadie llame `datetime.now()` en el dominio o la aplicación. Cada adaptador nuevo debe implementar todos los métodos del puerto; la prueba de paridad (`test_api_parity_with_sqlite`) lo cubre para PostgreSQL.
+**Consecuencias.** `FakeClock`, `SpyNotificationAdapter`, `StaticIdentityDirectory` y los repositorios en memoria sirven como dobles. FF-02 hace cumplir que nadie llame `datetime.now()` en el dominio o la aplicación. Cada adaptador nuevo debe implementar todos los métodos del puerto; la prueba de paridad (`test_api_parity_with_sqlite`) lo cubre para PostgreSQL.
 
 ---
 
-## ADR-006 Aislamiento frente a picos y frente al directorio
+## ADR-006 Aislamiento frente a picos, tokens Bearer firmados y directorio
 
-**Contexto.** En matrícula y finales los sistemas compartidos del campus se saturan, sobre todo el directorio. CompuLab no debe caer con ellos (QA-03).
+**Contexto.** En matrícula y finales los sistemas compartidos del campus se saturan, sobre todo el directorio. CompuLab no debe caer con ellos (QA-03). Además, confiar en un `coordinator_id`, `assistant_id` o `student_id` enviado sin autenticar permite suplantación de identidad en la API HTTP.
 
 **Decisión.**
-1. **Implementado:** base de datos propia, en su contenedor, con límites de CPU y memoria para `app` y `db`; tiempos límite cortos de conexión y de consulta; gunicorn con concurrencia y cola acotadas.
-2. **Diseño:** el adaptador real de `IdentityDirectoryPort` (OIDC o LDAP de solo lectura) consulta el directorio con un tiempo límite de 2 s, guarda la respuesta en caché con vencimiento de 15 minutos y abre un cortacircuitos tras fallos seguidos. Mientras está abierto, se acepta a los estudiantes con sesión vigente o en caché.
-3. **Diseño:** sesiones del lado del servidor emitidas al iniciar sesión, para no confiar en el identificador que envía el cliente.
+1. **Implementado (aislamiento):** base de datos propia, en su contenedor, con límites de CPU y memoria para `app` y `db`; tiempos límite cortos de conexión y de consulta; gunicorn con concurrencia y cola acotadas.
+2. **Implementado (autenticación HTTP):** `POST /api/auth/login` verifica credenciales y emite un token Bearer firmado y con expiración (`max_age=28800` s) mediante `itsdangerous.URLSafeTimedSerializer` (usando `COMPULAB_SECRET_KEY`). Todos los endpoints mutadores y sensibles exigen `Authorization: Bearer <token>`: si falta o es inválido/expirado responden `401 UNAUTHORIZED`; si el cuerpo intenta actuar como otro `persona_id` distinto al del token responden `403 AUTHORIZATION_ERROR`.
+3. **Diseño (directorio institucional):** el adaptador real de `IdentityDirectoryPort` (OIDC o LDAP de solo lectura) consulta el directorio con un tiempo límite de 2 s, guarda la respuesta en caché con vencimiento de 15 minutos y abre un cortacircuitos tras fallos seguidos. Mientras está abierto, se acepta a los estudiantes con token vigente o en caché.
 
 **Alternativas.**
 - Consultar el directorio en cada solicitud sin caché. Descartado: la disponibilidad de CompuLab quedaría atada a la del directorio.
 - Compartir la instancia de base de datos institucional. Descartado: la contención de conexiones y E/S de matrícula nos afectaría.
+- Confiar en el `persona_id` enviado en el JSON sin token firmado. Descartado: vulnerable a suplantación trivial.
 
-**Consecuencias.** Una cuenta dada de baja en el directorio podría seguir entrando hasta que venza la caché. La caché vive en el proceso, así que con varias réplicas cada una tiene la suya.
+**Consecuencias.** Los tokens firmados son sin estado (*stateless*), funcionan entre múltiples workers/réplicas sin almacén de sesiones adicional y bloquean la suplantación en todos los endpoints. Una cuenta dada de baja en el directorio podría seguir operando hasta que venza su token o caché.
 
 ---
 
@@ -197,3 +200,20 @@ Cada ADR tiene contexto, decisión, alternativas y consecuencias. Todas están a
 - Reiniciar el tope al inicio de cada mes. Pagaría horas sobre el tope en semanas que cruzan de mes.
 
 **Consecuencias.** El cierre necesita el turno de cada marca y el mes anterior; son más lecturas, pero acotadas. Pruebas: CU12-POS-2b, CU12-POS-3b, CU12-POS-3c y `test_payroll_prior_week_records_consume_cap_but_are_not_paid`, `test_attendance_surcharge_follows_its_shift` en `tests/test_domain.py`.
+
+---
+
+## ADR-012 `UnitOfWork` transaccional, `ManageReservationUseCase`, contenedor tipado por protocolos y notificaciones persistentes
+
+**Contexto.** Varios casos de uso ejecutan múltiples escrituras en secuencia (por ejemplo, cambiar una máquina a fuera de servicio y cancelar sus reservas pendientes, marcar turnos sin cubrir y cancelar reservas descubiertas, o guardar un cierre mensual y sus líneas). Sin un límite transaccional explícito, un fallo intermedio deja la base en estado parcial. Adicionalmente, la gestión del ciclo de vida de reservas (`checkin`, `cancel`, `complete`) no debe escribir directamente en repositorios desde las rutas web (FF-04), y las notificaciones solo en memoria se perdían al reiniciar o al usar varios workers de gunicorn.
+
+**Decisión.**
+1. **Puerto `UnitOfWork` (`transaction()`):** declarado en `compulab.domain.ports` e implementado en `SqliteDatabase` y `PostgresDatabase` (más un `NoOpUnitOfWork` para pruebas en memoria). Envuelve las operaciones multi-escritura en `ChangeMachineStatusUseCase`, `MarkUncoveredShiftsUseCase`, `CloseMonthUseCase` y `ManageReservationUseCase` para garantizar atomicidad todo-o-nada.
+2. **`ManageReservationUseCase`:** centraliza las transiciones `check_in`, `cancel` y `complete` con validaciones de autorización y ventana horaria, manteniendo `web/routes.py` libre de escrituras directas a repositorios (verificado por FF-04).
+3. **Contenedor tipado por protocolos y adaptadores de producción:** `AppContainer` tipa todos sus repositorios y adaptadores usando los `Protocol` del dominio (no clases concretas), utiliza `StaticIdentityDirectory` como directorio local y cablea `SqliteNotificationAdapter` / `PostgresNotificationAdapter` (tabla `notifications`, migración `004`) para que las notificaciones sobrevivan reinicios, se compartan entre workers y se filtren por `persona_id` autenticado.
+
+**Alternativas.**
+- Confirmar cada `save()` en su propia transacción (*autocommit* por repositorio). Descartado: deja estados inconsistentes si falla la segunda escritura.
+- Mantener notificaciones en una lista en memoria por proceso. Descartado: se pierden al reiniciar y divergen entre workers de gunicorn.
+
+**Consecuencias.** Todos los flujos críticos de escritura son atómicos en SQLite y PostgreSQL, las rutas web quedan estrictamente acopladas solo a casos de uso (FF-04), y el historial de notificaciones es durable y consistente en despliegues multi-worker.

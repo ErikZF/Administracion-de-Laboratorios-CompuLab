@@ -1,18 +1,20 @@
 # 15. Diseño de la base de datos
 
-El esquema de producción es PostgreSQL 14 y está definido en tres migraciones de `db/migrations/`. Lo aplica `compulab.infrastructure.migrations` (ADR-010) y lo usa `compulab.infrastructure.postgres_repos`. Este capítulo describe exactamente lo que hay en esos archivos.
+El esquema de producción es PostgreSQL 14 y está definido en cuatro migraciones de `db/migrations/`. Lo aplica `compulab.infrastructure.migrations` (ADR-010) y lo usa `compulab.infrastructure.postgres_repos`. Este capítulo describe exactamente lo que hay en esos archivos.
 
 | Migración | Contenido |
 | :--- | :--- |
 | `001_initial_schema.sql` | 14 tablas, claves, `CHECK`, índices e índices únicos parciales. |
 | `002_overlap_constraints.sql` | Extensión `btree_gist` y dos restricciones `EXCLUDE` contra traslapes. |
 | `003_closed_month_immutability.sql` | Tres funciones y cuatro disparadores que hacen inmutable un mes cerrado. |
+| `004_notifications_and_payroll_student_id.sql` | Tabla `notifications` persistente (con índice `idx_notifications_recipient`) y columna `student_id` en `payroll_lines` para regenerar el CSV de Becas con el carné institucional tras reinicios. |
 
-El runner agrega una tabla propia, `schema_migrations (version PK, name, checksum, applied_at)`.
+El runner agrega una tabla propia, `schema_migrations (version PK, name, checksum, applied_at)`. La versión de esquema actual informada por `GET /api/health/ready` en PostgreSQL es `"004"`.
 
 ## 1. Convenciones
 
-- Las claves primarias son los identificadores de negocio (`LAB-C1`, `A-01`, `SH-101`, `M-C1-02`), de tipo `TEXT COLLATE "C"` para que el orden sea byte a byte, igual que en SQLite.
+- Las claves primarias son los identificadores de negocio (`LAB-C1`, `A-01`, `M-C1-02`), de tipo `TEXT COLLATE "C"` para que el orden sea byte a byte, igual que en SQLite. Los identificadores generados en tiempo de ejecución para turnos, reservas y marcas de asistencia usan UUID4 (`SH-<12HEX>`, `RES-<12HEX>`, `AR-<12HEX>`) y las creaciones ejecutan `INSERT` estricto (`insert(...)`, sin *upsert* ciego) para eliminar colisiones entre múltiples workers de gunicorn (ADR-003).
+- Las operaciones de casos de uso que realizan múltiples escrituras (`ChangeMachineStatusUseCase`, `MarkUncoveredShiftsUseCase`, `CloseMonthUseCase`, `ManageReservationUseCase`) se ejecutan dentro de `UnitOfWork.transaction()` (ADR-012), garantizando atomicidad todo-o-nada tanto en PostgreSQL como en SQLite.
 - Las fechas y horas del dominio son hora local de Costa Rica sin zona: `DATE`, `TIME` y `TIMESTAMP`. Las columnas de auditoría (`created_at`, `updated_at`, `recorded_at`) son `TIMESTAMPTZ`.
 - Horas y porcentajes son `NUMERIC` sin escala fija (por ejemplo, 3,25 h); montos `NUMERIC(12,2)` o `NUMERIC(14,2)`.
 - Los enumerados del dominio se guardan como `TEXT` con `CHECK (... IN (...))`.
@@ -140,10 +142,18 @@ erDiagram
         numeric surcharge_rate
         numeric total_pay
         text currency
+        text student_id
+    }
+    notifications {
+        bigint id PK
+        text recipient_id
+        text subject
+        text body
+        timestamptz created_at
     }
 ```
 
-Tablas sin relaciones, que no se dibujan: `students` (copia local del directorio para la demo: `student_id` PK, `full_name`, `email`, `active`), `auth_credentials` (`user_id` PK, `password_hash`), `app_meta` (`key` PK, `value JSONB`, `updated_at`; guarda el reloj simulado y metadatos de la demo) y `schema_migrations`.
+Tablas sin relaciones, que no se dibujan (además de `notifications`, que almacena los avisos persistentes filtrables por `recipient_id`): `students` (copia local del directorio para la demo: `student_id` PK, `full_name`, `email`, `active`), `auth_credentials` (`user_id` PK, `password_hash`), `app_meta` (`key` PK, `value JSONB`, `updated_at`; guarda el reloj simulado y metadatos de la demo) y `schema_migrations`.
 
 `reservations.student_id` no tiene clave foránea a `students`: el estudiante lo valida el directorio institucional a través de `IdentityDirectoryPort`, y `students` es solo un sustituto de la demo.
 
@@ -163,7 +173,8 @@ Además de las columnas del diagrama, casi todas las tablas tienen `created_at` 
 | `attendance_records` | `record_id` | `check_out IS NULL OR check_out > check_in`; FK a turno, asistente y laboratorio. |
 | `tariff_policies` | `policy_id` | Tarifas y recargo no negativos; `uq_tariff_policies_effective_from`: dos políticas con la misma fecha de vigencia serían ambiguas. |
 | `monthly_closures` | `(year, month)` | `year >= 2000`, `month BETWEEN 1 AND 12`; totales no negativos; FK a `coordinators` (`closed_by`) y `tariff_policies`; columnas `tariff_*` con la copia de la política aplicada. |
-| `payroll_lines` | `(year, month, line_no)` | Horas y montos no negativos; `fk_payroll_lines_closure` a `monthly_closures`; `uq_payroll_lines_assistant UNIQUE (year, month, assistant_id)`. |
+| `payroll_lines` | `(year, month, line_no)` | Horas y montos no negativos; `fk_payroll_lines_closure` a `monthly_closures`; `uq_payroll_lines_assistant UNIQUE (year, month, assistant_id)`; columna `student_id` (migración `004`) para preservar el carné institucional en el CSV de Becas. |
+| `notifications` | `id` (`BIGINT GENERATED ALWAYS AS IDENTITY`) | `recipient_id` no vacío; `subject`, `body`, `created_at TIMESTAMPTZ DEFAULT now()`; índice `idx_notifications_recipient (recipient_id, id)` (migración `004`). |
 
 ## 4. Índices
 
@@ -180,6 +191,7 @@ Cada índice existe porque una consulta de un repositorio lo usa.
 | `idx_reservations_active_start` | `(day_date, start_time) WHERE status = 'ACTIVE'` | `ReservationRepository.list_active_before` (barrido de ausencias) |
 | `idx_attendance_check_in` | `(check_in)` | `AttendanceRepository.list_by_month` (cierre) |
 | `idx_attendance_assistant_check_in` | `(assistant_id, check_in)` | `AttendanceRepository.list_by_assistant` |
+| `idx_notifications_recipient` | `(recipient_id, id)` | `PostgresNotificationAdapter.list_for_recipient` (migración `004`) |
 
 ### Índices únicos parciales (reglas de negocio)
 
@@ -254,12 +266,13 @@ El esquema está en tercera forma normal salvo por cuatro redundancias que dejam
 
 ## 9. Adaptador SQLite de desarrollo
 
-`sqlite_repos.py` crea su propio esquema al abrir (`SqliteDatabase.init_schema`), en modo WAL y con `PRAGMA foreign_keys = ON`. Tiene las mismas tablas de datos pero más simples:
+`sqlite_repos.py` crea su propio esquema al abrir (`SqliteDatabase.init_schema`), en modo WAL y con `PRAGMA foreign_keys = ON` aplicado en cada conexión. Tiene las mismas tablas de datos (incluida la tabla `notifications`) con estas características:
 
-- No declara `CHECK`, claves foráneas, índices parciales, restricciones de exclusión ni disparadores. En desarrollo esas reglas dependen solo del dominio y del candado por proceso.
-- Fechas, horas y decimales se guardan como texto ISO; la disponibilidad de cada asistente como JSON en `assistants.availability_json`; el cierre completo como JSON en `monthly_closures.payload_json`.
+- Declara restricciones reales de clave foránea (`FOREIGN KEY ... REFERENCES ...`) en `coordinators`, `shifts`, `machines`, `reservations`, `attendance_records` y `monthly_closures`, aplicadas activamente por SQLite gracias a `PRAGMA foreign_keys = ON`. No declara restricciones `EXCLUDE USING gist` ni disparadores de mes cerrado; en desarrollo esas reglas dependen del dominio y del candado por proceso.
+- Soporta transacciones atómicas mediante `SqliteDatabase.transaction()` (`UnitOfWork`) y `INSERT` estricto (rechazando IDs duplicados sin *upsert* ciego).
+- Fechas, horas y decimales se guardan como texto ISO; la disponibilidad de cada asistente como JSON en `assistants.availability_json`; el cierre completo como JSON en `monthly_closures.payload_json` (incluyendo `student_id` por línea).
 - `reservations` tiene además `checked_in_at`.
 - `shifts.accepted_outside_availability` se guarda como entero 0/1. Un archivo creado antes de que existiera la columna la recibe al abrirse (`ALTER TABLE ... ADD COLUMN ... DEFAULT 0`), igual que `email` en `coordinators` y `assistants`.
 - No hay `schema_migrations`; `GET /api/health/ready` no informa versión de esquema con SQLite.
 
-Las pruebas de `tests/test_postgres_repos.py` verifican en PostgreSQL 14 las restricciones de las secciones 4 a 6 (`IntegrityConstraintTests`) y que la API responda igual con ambos backends (`test_api_parity_with_sqlite`).
+Las pruebas de `tests/test_postgres_repos.py` verifican en PostgreSQL 14 las restricciones de las secciones 4 a 6 (`IntegrityConstraintTests`), `notifications` y `INSERT` estricto (`test_notifications_and_strict_insert_duplicate_rejection`), y que la API responda igual con ambos backends (`test_api_parity_with_sqlite`). En `tests/test_platform.py`, `test_uow_transaction_insert_fks_notifications_and_payroll_student_id` verifica `UnitOfWork`, claves foráneas activas en SQLite, notificaciones persistentes y `student_id` en planilla.

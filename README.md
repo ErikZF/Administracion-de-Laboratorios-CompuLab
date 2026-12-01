@@ -12,11 +12,15 @@ python scripts/check.py
 
 ## Servidor local (SQLite)
 
+Para iniciar con datos de demostración y reloj simulado (turnos, reservas y planilla listos para probar):
+
 ```bash
-PYTHONPATH=src python -m compulab.web.server
+PYTHONPATH=src python -m compulab.web.server --demo-clock
 ```
 
-En Windows (PowerShell): `$env:PYTHONPATH = "src"; python -m compulab.web.server`. Luego abrir `http://127.0.0.1:8000`.
+En Windows (PowerShell): `$env:PYTHONPATH = "src"; python -m compulab.web.server --demo-clock`. Luego abrir `http://127.0.0.1:8000`.
+
+Si se omite `--demo-clock`, el servidor corre con el reloj real del sistema y horarios de la semana vacíos listos para programar mediante CU-04 (para poblar turnos automáticos en reloj real, defina `COMPULAB_DEMO_STAFF=true`).
 
 ## Con contenedores y PostgreSQL 14
 

@@ -6,7 +6,7 @@ Equipo: Jiménez Mata Johana, Vargas Vargas Neithan y Zhou Feng Erik.
 
 ## Capítulos
 
-En el orden de la sección 9.A del enunciado.
+Organizado según la estructura del documento de diseño solicitada en el enunciado.
 
 | # | Capítulo | Contenido |
 | :---: | :--- | :--- |
@@ -15,7 +15,7 @@ En el orden de la sección 9.A del enunciado.
 | 3 | [Atributos de calidad](03-atributos-calidad.md) | Escenarios QA-01 a QA-07, tácticas y funciones de aptitud |
 | 4 | [Restricciones tecnológicas](04-restricciones-tecnologicas.md) | Contenedores Linux, PostgreSQL 14, código abierto y licencias |
 | 5 | [Arquitectura](05-arquitectura.md) | Contexto, contenedores, capas, despliegue y configuración |
-| 6 | [Decisiones ADR](06-decisiones-adr.md) | ADR-001 a ADR-011 |
+| 6 | [Decisiones ADR](06-decisiones-adr.md) | ADR-001 a ADR-012 |
 | 7 | [Componentes](07-componentes.md) | Componentes del backend y frontend, pipeline de CI/CD |
 | 8 | [Clases](08-clases.md) | Modelo de dominio, invariantes, clases solo diseñadas |
 | 9 | [Comportamiento](09-comportamiento.md) | Secuencias y diagramas de estado |

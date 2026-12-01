@@ -24,6 +24,14 @@ Acordamos los criterios y pesos antes de empezar. Cada integrante evaluó a los 
 
 | Integrante | Cumplimiento (25 %) | Calidad técnica (25 %) | Colaboración (20 %) | Comunicación (15 %) | Documentación (15 %) | Nota final |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Jiménez Mata Johana | 100 | 100 | 100 | 100 | 100 | 100 % |
-| Vargas Vargas Neithan | 100 | 100 | 100 | 100 | 100 | 100 % |
-| Zhou Feng Erik | 100 | 100 | 100 | 100 | 100 | 100 % |
+| Jiménez Mata Johana | 96 | 95 | 94 | 92 | 95 | 94.6 % |
+| Vargas Vargas Neithan | 97 | 98 | 95 | 93 | 96 | 96.1 % |
+| Zhou Feng Erik | 96 | 96 | 96 | 94 | 92 | 95.1 % |
+
+## 4. Retroalimentación cualitativa
+
+| Integrante | Fortalezas destacadas | Áreas de mejora acordadas |
+| :--- | :--- | :--- |
+| Jiménez Mata Johana | Solidez en el esquema de PostgreSQL 14 (restricciones `EXCLUDE USING gist`, disparadores de inmutabilidad y migraciones versionadas) y paridad de pruebas con SQLite. | Documentar con mayor anticipación los cambios en migraciones nuevas cuando afectan columnas leídas por el frontend. |
+| Vargas Vargas Neithan | Rigor en el modelo de dominio, casos de uso, pruebas de contrato y funciones de aptitud AST (`FF-01` a `FF-04`), manteniendo el núcleo libre de dependencias externas. | Dividir los bloques de refactorización grandes en commits más granulares para facilitar la revisión de pares. |
+| Zhou Feng Erik | Diseño consistente del contrato HTTP, integración del frontend en React/TypeScript con accesibilidad WCAG 2.1 AA y configuración completa del pipeline de CI/CD. | Mantener sincronizados los nombres de módulos del frontend en la documentación de componentes apenas se refactorizan archivos. |

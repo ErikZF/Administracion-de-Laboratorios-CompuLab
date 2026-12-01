@@ -38,9 +38,14 @@ Las horas son hora local de Costa Rica sin zona.
 | Estado de reserva | `"ACTIVE"`, `"CHECKED_IN"`, `"RELEASED_NO_SHOW"`, `"CANCELLED_BY_SYSTEM"`, `"CANCELLED_BY_STUDENT"`, `"COMPLETED"` |
 | Rol de sesión (login) | `"student"`, `"assistant"`, `"coordinator"`, `"support"` |
 
-### 1.4 Identidad del actor
+### 1.4 Autenticación e identidad del actor
 
-No hay sesión ni token. `POST /api/auth/login` verifica la contraseña y devuelve el rol y el identificador; el frontend los guarda y los envía en el cuerpo de cada operación (`coordinator_id`, `student_id`, `assistant_id`). Las reglas de permiso (por ejemplo, CU04-EXT-1) se aplican sobre ese identificador. Esto es suficiente para la demo; el diseño para producción (ADR-006) agrega sesiones del lado del servidor.
+`POST /api/auth/login` verifica las credenciales y devuelve el rol, `persona_id`, `full_name` y un token Bearer firmado con expiración (`itsdangerous.URLSafeTimedSerializer`, `max_age=28800` s, firmado con `COMPULAB_SECRET_KEY`).
+
+- Todos los endpoints mutadores y sensibles exigen la cabecera `Authorization: Bearer <token>` (y `GET /api/payroll/export` acepta además `?token=<token>` para descargas directas).
+- Si falta el token o está mal formado, vencido o alterado, el servidor responde `401 UNAUTHORIZED`.
+- Si el cuerpo de la solicitud incluye un identificador de actor (`coordinator_id`, `student_id`, `assistant_id`, `actor_id`) distinto al `persona_id` del token, el servidor rechaza la suplantación con `403 AUTHORIZATION_ERROR`.
+- En `GET /api/state`, la autenticación es opcional: si se envía un token válido, `notifications[]` se filtra estrictamente a los avisos del `persona_id` autenticado; sin token, `notifications[]` se devuelve vacía. Para producción, el adaptador del directorio institucional (OIDC/LDAP) queda en diseño (ADR-006).
 
 ### 1.5 Errores
 
@@ -57,8 +62,9 @@ El frontend muestra un texto propio en español o inglés según `code`.
 | `INVALID_REQUEST` | 400 | JSON mal formado o no es objeto, campo faltante o con formato inválido. También 405 (método no permitido) y 413 (cuerpo mayor a 1 MB). |
 | `INVARIANT_VIOLATION` | 400 | `InvariantViolationError`: entidad inexistente en un caso de uso, franja inválida, turno o reserva que empieza en el pasado, reserva de más de 2 h, máquina de otro laboratorio, estudiante inactivo. Con 409 (`StateConflictError`) cuando la operación no se permite en el estado actual: marcar entrada en un turno de otro asistente o que ya no está `SCHEDULED`. También 409 cuando el cliente envía un `shift_id` o `reservation_id` que ya existe. |
 | `DOMAIN_ERROR` | 400 | Cualquier `DomainError` sin entrada propia en `ERROR_MAPPING` (no ocurre con el código actual). |
-| `AUTHENTICATION_FAILED` | 401 | Identificador o contraseña incorrectos. |
-| `AUTHORIZATION_ERROR` | 403 | `AuthorizationError`: coordinador de laboratorio en otro laboratorio, cierre de mes sin rol de soporte, cambio de estado de una máquina por alguien que no es el asistente de turno (o, para repararla, un coordinador de ese laboratorio). |
+| `UNAUTHORIZED` | 401 | Falta cabecera `Authorization: Bearer <token>`, formato inválido o token alterado/expirado. |
+| `AUTHENTICATION_FAILED` | 401 | Identificador o contraseña incorrectos en `POST /api/auth/login`. |
+| `AUTHORIZATION_ERROR` | 403 | `AuthorizationError`: suplantación de `persona_id` respecto al token Bearer, coordinador de laboratorio en otro laboratorio, cierre de mes o exportación CSV sin rol de soporte, registro de llegada de reserva o cierre administrativo por actor no autorizado, o cambio de estado de una máquina por alguien que no es el asistente de turno (o, para repararla, un coordinador de ese laboratorio). |
 | `NOT_FOUND` | 404 | `NotFoundError` (máquina, asistente, turno o marca abierta que no existe) y además: ruta `/api/*` inexistente (nunca devuelve HTML), reserva inexistente, CSV no disponible, endpoint de demo desactivado. |
 | `OVERLAP_ERROR` | 409 | `OverlapError`: traslape de turnos (asistente o laboratorio) o de reservas en una máquina. También la restricción de exclusión de PostgreSQL. |
 | `WEEKLY_CAP_EXCEEDED` | 409 | `WeeklyCapExceededError`. |
@@ -110,12 +116,13 @@ Los avisos (`notifications[]`) se escriben en español, con "usted". El frontend
 | POST | `/api/reservations/complete` | CU-10 | 200 |
 | POST | `/api/machines/toggle-status` | CU-08 | 200 |
 | POST | `/api/attendance/mark` | CU-06 | 201 / 200 |
+| POST | `/api/attendance/admin-close` | CU-06 (cierre administrativo) | 200 |
 | POST | `/api/payroll/close` | CU-12 | 200 |
 | GET | `/api/payroll/export?year=&month=` | CU-12 | 200 (CSV) |
 | POST | `/api/clock/advance` | Demo | 200 |
 | POST | `/api/reset` | Demo | 200 |
 
-`/api/clock/advance` y `/api/reset` responden 404 `NOT_FOUND` si `COMPULAB_DEMO_ENDPOINTS=false`.
+`/api/clock/advance` y `/api/reset` responden 404 `NOT_FOUND` si `COMPULAB_DEMO_ENDPOINTS=false` (valor por defecto en producción y `.env.example`).
 
 ## 3. Salud (`src/compulab/web/health.py`)
 
@@ -138,7 +145,7 @@ Ejecuta `SELECT 1`. 200 si la base responde, 503 si no.
   "status": "ready",
   "version": "1.0.0",
   "checks": {
-    "database": { "backend": "postgresql", "status": "ok", "schema_version": "003", "latency_ms": 0.84 }
+    "database": { "backend": "postgresql", "status": "ok", "schema_version": "004", "latency_ms": 0.84 }
   }
 }
 ```
@@ -155,17 +162,22 @@ Solicitud:
 { "identifier": "C-SUP", "password": "compulab123" }
 ```
 
-`identifier` es el ID (`C-SUP`, `C-C1`, `A-01`, `202401001`...) o el correo institucional, sin distinguir mayúsculas. Respuesta 200:
+`identifier` es el ID (`C-SUP`, `C-C1`, `A-01`, `202401001`...) o el correo institucional, sin distinguir mayúsculas. Respuesta 200 (`LoginResponse`):
 
 ```json
-{ "role": "support", "persona_id": "C-SUP", "full_name": "Sofía Vargas" }
+{
+  "role": "support",
+  "persona_id": "C-SUP",
+  "full_name": "Sofía Vargas",
+  "token": "<signed-bearer-token>"
+}
 ```
 
 Errores: 400 `INVALID_REQUEST` (falta un campo), 401 `AUTHENTICATION_FAILED`.
 
 ### GET /api/state
 
-Antes de responder, aplica las reglas por tiempo, en este orden: libera reservas sin llegada (más de 15 minutos desde el inicio, con aviso al estudiante); pasa a `UNCOVERED` cada turno `SCHEDULED` que terminó sin marca de entrada, avisa al coordinador del laboratorio y al de soporte, y cancela (`CANCELLED_BY_SYSTEM`, con aviso) las reservas `ACTIVE` de ese laboratorio que se cruzaban con el turno y ya no quedan cubiertas por otro turno `SCHEDULED` o `COMPLETED`; por último completa las reservas con llegada cuya franja terminó. Un turno con marca, un turno `COMPLETED` o un turno de un mes cerrado no se toca. Respuesta 200 con todo el estado que usa el frontend:
+Antes de responder, aplica las reglas por tiempo, en este orden: revisa reservas `ACTIVE` con más de 15 minutos desde el inicio sin llegada (si algún turno que cubre la franja tiene marca de asistencia, las libera como `RELEASED_NO_SHOW`; si ningún turno que la cubre tuvo marca de asistencia, las cancela vía `cancel_by_system()` con `"Reserva cancelada: turno sin asistente"` y alerta a los coordinadores para no culpar al estudiante); pasa a `UNCOVERED` cada turno `SCHEDULED` que terminó sin marca de entrada, avisa al coordinador del laboratorio y al de soporte, y cancela (`CANCELLED_BY_SYSTEM`, con aviso) las reservas `ACTIVE` de ese laboratorio que se cruzaban con el turno y ya no quedan cubiertas por otro turno `SCHEDULED` o `COMPLETED`; por último completa las reservas con llegada cuya franja terminó. Un turno con marca, un turno `COMPLETED` o un turno de un mes cerrado no se toca. Respuesta 200 con todo el estado que usa el frontend:
 
 | Campo | Contenido |
 | :--- | :--- |
@@ -180,7 +192,7 @@ Antes de responder, aplica las reglas por tiempo, en este orden: libera reservas
 | `attendance_records[]` | Marca (abajo). |
 | `tariff_policy` | `policy_id`, `effective_from`, `rate_cat_a`, `rate_cat_b`, `surcharge_percent`, `currency`, o `null`. |
 | `closures[]` | Cierre (abajo). |
-| `notifications[]` | `index`, `recipient_id`, `subject`, `body`. Historial de avisos del proceso. |
+| `notifications[]` | `index`, `recipient_id`, `subject`, `body`. Avisos persistidos en BD (`notifications`, migración `004`) y filtrados estrictamente al `persona_id` del token Bearer autenticado (lista vacía si no se envía token). |
 | `metrics` | `total_labs`, `open_labs_now`, `total_machines`, `in_service_machines`, `out_of_service_machines`, `active_reservations_now`, `eligible_no_shows_now`, `weekly_reservation_hours`, `weekly_shift_hours`. |
 
 **Turno**
@@ -250,7 +262,7 @@ Solicitud:
 }
 ```
 
-`shift_id` es opcional (si falta se genera `SH-<n>`); si ya existe un turno con ese ID responde 409 `INVARIANT_VIOLATION` y no lo sobrescribe. `assistant_accepted_override` es opcional (por defecto `false`) y debe ser un booleano JSON: con otro tipo, incluido el texto `"false"`, responde 400 `INVALID_REQUEST`. Respuesta 201: `{ "shift": Turno }`.
+`shift_id` es opcional (si falta se genera con UUID4: `SH-<12HEX>`); la creación usa `INSERT` estricto y si ya existe un turno con ese ID responde 409 `INVARIANT_VIOLATION` sin sobrescribirlo. `assistant_accepted_override` es opcional (por defecto `false`) y debe ser un booleano JSON: con otro tipo, incluido el texto `"false"`, responde 400 `INVALID_REQUEST`. Requiere `Authorization: Bearer <token>` del coordinador (401 sin token, 403 ante suplantación). Respuesta 201: `{ "shift": Turno }`.
 
 Errores: 400 `INVALID_REQUEST`, 400 `INVARIANT_VIOLATION` (entidad inexistente o EXT-7, turno que empieza antes de la hora actual), 403 `AUTHORIZATION_ERROR` (EXT-1), 409 `INACTIVE_ASSISTANT` (EXT-2), 409 `OVERLAP_ERROR` (EXT-3, EXT-6), 409 `WEEKLY_CAP_EXCEEDED` (EXT-4), 409 `AVAILABILITY_REJECTED` (EXT-5), 409 `MONTH_CLOSURE_ERROR` (el día cae en un mes cerrado, solo PostgreSQL).
 
@@ -265,7 +277,7 @@ Solicitud:
 }
 ```
 
-`reservation_id` es opcional; si ya existe responde 409 `INVARIANT_VIOLATION`. Antes de reservar se liberan las reservas vencidas; con reloj real se generan los turnos de cobertura del día pedido si faltan. Respuesta 201: `{ "reservation": Reserva }` con estado `ACTIVE`.
+`reservation_id` es opcional (si falta se genera con UUID4: `RES-<12HEX>`); la creación usa `INSERT` estricto y si ya existe responde 409 `INVARIANT_VIOLATION`. Requiere `Authorization: Bearer <token>` del estudiante (401 sin token, 403 ante suplantación). Antes de reservar se liberan las reservas vencidas; con reloj real se generan los turnos de cobertura del día pedido solo si `COMPULAB_DEMO_STAFF=true`. Respuesta 201: `{ "reservation": Reserva }` con estado `ACTIVE`.
 
 Errores: 400 `INVALID_REQUEST`, 400 `INVARIANT_VIOLATION` (EXT-1 otro laboratorio, EXT-3, EXT-7, estudiante inactivo), 409 `MACHINE_UNAVAILABLE` (EXT-1), 409 `LAB_CLOSED` (EXT-2), 409 `RESERVATION_LIMIT` (EXT-4, EXT-5), 409 `OVERLAP_ERROR` (EXT-6).
 
@@ -279,15 +291,15 @@ Cuerpo vacío o `{}`. Libera las reservas `ACTIVE` con más de 15 minutos desde 
 
 ### POST /api/reservations/checkin, /cancel, /complete (CU-10)
 
-Solicitud: `{ "reservation_id": "RES-105" }`. Respuesta 200: `{ "reservation": Reserva }`.
+Requieren `Authorization: Bearer <token>`. Solicitud (`ReservationIdRequest`): `{ "reservation_id": "RES-105", "actor_id": "A-01" }` (`actor_id` debe coincidir con el `persona_id` del token o se responde 403 `AUTHORIZATION_ERROR`; si se omite, se usa el `persona_id` del token). Atendidos por `ManageReservationUseCase` dentro de `UnitOfWork.transaction()`. Respuesta 200: `{ "reservation": Reserva }`.
 
-| Ruta | Transición | Rechazo |
+| Ruta | Transición | Autorización y rechazo |
 | :--- | :--- | :--- |
-| `/checkin` | `ACTIVE` a `CHECKED_IN`, hasta 15 minutos después del inicio | 400 `INVARIANT_VIOLATION` si no está activa o pasó la tolerancia |
-| `/cancel` | `ACTIVE` a `CANCELLED_BY_STUDENT` | 400 `INVARIANT_VIOLATION` si no está activa |
-| `/complete` | `CHECKED_IN` a `COMPLETED` | 400 `INVARIANT_VIOLATION` si no tiene llegada |
+| `/checkin` | `ACTIVE` a `CHECKED_IN`, desde `inicio - 15 min` hasta `inicio + 15 min` | Solo el asistente de turno de ese laboratorio o un coordinador que administre el laboratorio (403 `AUTHORIZATION_ERROR`). 409 `INVARIANT_VIOLATION` si es antes de `inicio - 15 min`, pasó la tolerancia o no está activa. |
+| `/cancel` | `ACTIVE` a `CANCELLED_BY_STUDENT` | Solo el estudiante dueño de la reserva (403 `AUTHORIZATION_ERROR`). 409 `INVARIANT_VIOLATION` si no está activa. |
+| `/complete` | `CHECKED_IN` a `COMPLETED` | Solo el asistente de turno de ese laboratorio o un coordinador que administre el laboratorio (403 `AUTHORIZATION_ERROR`). 409 `INVARIANT_VIOLATION` si no tiene llegada. |
 
-Las tres: 400 `INVALID_REQUEST` sin `reservation_id`, 404 `NOT_FOUND` si no existe.
+Las tres: 400 `INVALID_REQUEST` sin `reservation_id`, 401 `UNAUTHORIZED` sin token válido, 404 `NOT_FOUND` si no existe.
 
 ### POST /api/machines/toggle-status (CU-08)
 
@@ -331,11 +343,33 @@ Lo atiende `RecordAttendanceUseCase` (`check_in`, `check_out`). La hora la pone 
 | Error | Cuándo |
 | :--- | :--- |
 | 400 `INVALID_REQUEST` | Falta `assistant_id`, `action` no es `checkin` ni `checkout`, o falta `shift_id` en `checkin`. |
+| 401 `UNAUTHORIZED` | Falta token Bearer válido. |
+| 403 `AUTHORIZATION_ERROR` | `assistant_id` no coincide con el `persona_id` del token. |
 | 404 `NOT_FOUND` | Asistente o turno inexistente; `checkout` sin marca abierta. |
-| 409 `INVARIANT_VIOLATION` | El turno es de otro asistente, o no está `SCHEDULED` (por ejemplo, ya quedó `UNCOVERED`). |
+| 409 `INACTIVE_ASSISTANT` | El asistente está inactivo, renunció o fue dado de baja (`RESIGNED`, `DISMISSED`). |
+| 409 `INVARIANT_VIOLATION` | El turno es de otro asistente, no está `SCHEDULED` (por ejemplo, ya quedó `UNCOVERED`), o la marca de entrada se intenta fuera de la ventana `[inicio - 15 min, fin)` (`StateConflictError`). |
 | 409 `ATTENDANCE_ALREADY_OPEN` | El asistente ya tiene una marca abierta. |
 | 409 `ATTENDANCE_TOO_SHORT` | La salida cae en el mismo minuto que la entrada. |
-| 409 `MONTH_CLOSURE_ERROR` | La marca cae en un mes cerrado (solo PostgreSQL). |
+| 409 `MONTH_CLOSURE_ERROR` | La marca cae en un mes cerrado. |
+
+### POST /api/attendance/admin-close (CU-06 — cierre administrativo)
+
+Permite a un coordinador que administre el laboratorio (o al coordinador de soporte) cerrar una marca de asistencia que quedó abierta por olvido, evitando que el cierre mensual quede bloqueado permanentemente. Requiere `Authorization: Bearer <token>`. Atendido por `RecordAttendanceUseCase.admin_close_open_record`.
+
+Solicitud:
+
+```json
+{
+  "record_id": "AR-301",
+  "check_out_time": "2026-10-15T12:00",
+  "reason": "Asistente olvidó marcar salida al finalizar el turno.",
+  "coordinator_id": "C-SUP"
+}
+```
+
+`coordinator_id` es opcional (si se envía, debe coincidir con el `persona_id` del token). Respuesta 200: `{ "attendance": Marca }`. Envía notificaciones de auditoría al asistente y a la Coordinación de Soporte.
+
+Errores: 400 `INVALID_REQUEST` (faltan `record_id`, `check_out_time` o `reason`, o fecha inválida), 401 `UNAUTHORIZED`, 403 `AUTHORIZATION_ERROR` (actor no autorizado para ese laboratorio o suplantación), 404 `NOT_FOUND` (marca inexistente), 409 `INVARIANT_VIOLATION` (la marca ya está cerrada o `check_out_time <= check_in`), 409 `MONTH_CLOSURE_ERROR` (el mes ya está cerrado).
 
 ### POST /api/payroll/close (CU-12)
 
@@ -348,7 +382,7 @@ Solicitud: `{ "year": 2026, "month": 10, "coordinator_id": "C-SUP" }`. Respuesta
     "reference": "becas://2026/10/becas_payroll_2026_10.csv",
     "filename": "becas_payroll_2026_10.csv",
     "content_type": "text/csv",
-    "content": "assistant_id,assistant_name,category,regular_hours,surcharge_hours,unpaid_excess_hours,base_rate,surcharge_rate,total_pay,currency\n..."
+    "content": "assistant_id,assistant_name,category,regular_hours,surcharge_hours,unpaid_excess_hours,base_rate,surcharge_rate,total_pay,currency,period,student_id\n..."
   },
   "notifications": [ { "recipient_id": "C-SUP", "subject": "...", "body": "..." } ]
 }
@@ -360,11 +394,11 @@ Errores: 400 `INVALID_REQUEST` (`year` o `month` no enteros), 400 `INVARIANT_VIO
 
 ### GET /api/payroll/export?year=2026&month=10
 
-Respuesta 200 con el CSV: `Content-Type: text/csv; charset=utf-8` y `Content-Disposition: attachment; filename="becas_payroll_2026_10.csv"`. Columnas: `assistant_id, assistant_name, category, regular_hours, surcharge_hours, unpaid_excess_hours, base_rate, surcharge_rate, total_pay, currency`, una fila por asistente y una fila final `TOTAL` con `total_pay` y `currency`. Las horas van con dos decimales como máximo (`4.33`, `0`).
+Requiere token Bearer con rol `support` (en cabecera `Authorization: Bearer <token>` o parámetro de consulta `?token=<token>`). Respuesta 200 con el CSV: `Content-Type: text/csv; charset=utf-8` y `Content-Disposition: attachment; filename="becas_payroll_2026_10.csv"`. Columnas: `assistant_id, assistant_name, category, regular_hours, surcharge_hours, unpaid_excess_hours, base_rate, surcharge_rate, total_pay, currency, period, student_id`, una fila por asistente y una fila final `# TOTAL` con `total_pay`, `currency` y `period`. Las horas van con dos decimales como máximo (`4.33`, `0`) y las celdas de texto neutralizan inyección de fórmulas de hoja de cálculo (prefijando `'` si comienzan con `=`, `+`, `-`, `@`, `\t` o `\r`).
 
-Si el proceso que atiende no generó el archivo (después de un reinicio, o en otro worker), lo vuelve a generar a partir del cierre guardado con el mismo puerto de exportación (`BecasFileExportPort.export_monthly_payroll`); como el cierre es inmutable, el contenido es idéntico.
+Si el proceso que atiende no generó el archivo (después de un reinicio, o en otro worker), lo vuelve a generar a partir del cierre guardado con el mismo puerto de exportación (`BecasFileExportPort.export_monthly_payroll`); como el cierre es inmutable y `payroll_lines.student_id` se persiste (migración `004`), el contenido es idéntico.
 
-Errores: 400 `INVALID_REQUEST` (parámetros no enteros), 404 `NOT_FOUND` (mes sin cierre).
+Errores: 400 `INVALID_REQUEST` (parámetros no enteros), 401 `UNAUTHORIZED`, 403 `AUTHORIZATION_ERROR` (rol distinto de `support`), 404 `NOT_FOUND` (mes sin cierre).
 
 ### POST /api/clock/advance (demo)
 
@@ -418,7 +452,12 @@ Vuelve la base a los datos de la demo. Respuesta 200: `{ "status": "reset", "clo
 | `test_shift_ending_without_checkin_becomes_uncovered_and_notifies` | `tests/test_web_api.py` | Turno no cubierto en `GET /api/state`, avisos, reserva cancelada, entrada rechazada |
 | `test_attendance_mark_clock_advance_and_reset` | `tests/test_web_api.py` | CU-06, reloj, reinicio |
 | `test_spa_serving_with_and_without_dist_build` | `tests/test_web_api.py` | Sección 5 |
-| `test_auth_login_success_and_invalid_credentials` | `tests/test_web_api.py` | Login |
+| `test_auth_login_success_and_invalid_credentials` | `tests/test_web_api.py` | Login y emisión de token Bearer |
+| `test_unauthenticated_protected_endpoints_return_401`, `test_impersonation_returns_403_authorization_error` | `tests/test_web_api.py` | Autenticación Bearer obligatoria y bloqueo de suplantación |
+| `test_a7_notifications_scoped_and_persist_across_restarts` | `tests/test_web_api.py` | Notificaciones filtradas por `persona_id` y persistentes |
+| `test_a8_overdue_reservation_with_uncovered_shift_cancelled_not_noshow` | `tests/test_web_api.py` | Cancelación por turno sin asistente en vez de no-show |
+| `test_c2_early_and_inactive_assistant_attendance_checkin_rejected`, `test_m9_admin_close_open_attendance_record` | `tests/test_web_api.py` | Ventana de check-in de asistencia, asistente inactivo y cierre administrativo |
+| `test_c3_reservation_checkin_guards_and_authorization` | `tests/test_web_api.py` | Ventana `inicio - 15 min` y autorización de `/api/reservations/checkin` |
 | `test_liveness`, `test_readiness_ok_and_failure` | `tests/test_platform.py` | Salud |
 | `test_basic_security_headers_and_request_id`, `test_oversized_body_returns_json_413` | `tests/test_platform.py` | Cabeceras, 413 |
 | `test_production_csp_cors_and_demo_endpoint_gate` | `tests/test_platform.py` | CSP, CORS configurado, endpoints de demo desactivados |

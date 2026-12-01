@@ -96,7 +96,7 @@ sequenceDiagram
 
 La apertura del laboratorio (`_is_lab_open_during`) ordena los turnos `SCHEDULED` del día por hora de inicio y avanza un cursor `covered_until` desde el inicio de la franja: si el siguiente turno empieza después del cursor hay un hueco y se detiene. La franja está abierta si el cursor llega a su fin (CU09-POS-1b, CU09-EXT-2).
 
-### 1.3 CU-10 Liberación automática por ausencia
+### 1.3 CU-10 Liberación automática por ausencia (y protección por turno sin asistente)
 
 ```mermaid
 sequenceDiagram
@@ -105,7 +105,7 @@ sequenceDiagram
     participant St as settle_expired_reservations
     participant UC as ReleaseNoShowReservationsUseCase
     participant K as ClockPort
-    participant R as ReservationRepository
+    participant R as Repositorios
     participant N as NotificationPort
 
     T->>St: arranque, GET /api/state, antes de reservar, de cambiar una máquina, de marcar asistencia o de cerrar el mes
@@ -113,15 +113,23 @@ sequenceDiagram
     UC->>K: now()
     UC->>R: list_active_before(now menos 15 min)
     loop cada reserva con is_no_show(now)
-        UC->>UC: release_no_show(now)
-        UC->>R: save(reserva RELEASED_NO_SHOW)
-        UC->>N: notify(student_id, reserva liberada)
+        UC->>R: turnos que cubren la reserva y sus marcas de asistencia
+        alt algún turno que la cubre tiene marca de asistencia
+            UC->>UC: release_no_show(now)
+            UC->>R: save(reserva RELEASED_NO_SHOW)
+            UC->>N: notify(student_id, reserva liberada)
+        else ningún turno que la cubre tuvo marca de asistencia
+            UC->>UC: cancel_by_system()
+            UC->>R: save(reserva CANCELLED_BY_SYSTEM)
+            UC->>N: notify(student_id, "Reserva cancelada: turno sin asistente")
+            UC->>N: notify(coordinadores, alerta de reserva afectada por turno sin asistente)
+        end
     end
     St->>St: turnos que terminaron sin marca (sección 1.4)
     St->>R: reservas CHECKED_IN cuya franja terminó pasan a COMPLETED
 ```
 
-Como la liberación corre en cada lectura del estado, una reserva vencida no se ve como ocupada aunque nadie llame a `POST /api/reservations/release-noshows`. La prueba de API `test_noshow_is_released_automatically_after_grace_period` comprueba que a los 15 minutos sigue activa y al minuto 16 está liberada con aviso al estudiante.
+Como la liberación corre en cada lectura del estado, una reserva vencida no se ve como ocupada aunque nadie llame a `POST /api/reservations/release-noshows`. Si el laboratorio nunca abrió porque ningún turno que cubría la franja tuvo marca de asistencia, `ReleaseNoShowReservationsUseCase` evita culpar al estudiante como `RELEASED_NO_SHOW`: cancela la reserva vía `cancel_by_system()` con el asunto `"Reserva cancelada: turno sin asistente"` y alerta a los coordinadores correspondientes. La prueba de API `test_noshow_is_released_automatically_after_grace_period` comprueba que a los 15 minutos sigue activa y al minuto 16 está liberada con aviso al estudiante.
 
 ### 1.4 CU-07 Turno que termina sin marca de entrada
 

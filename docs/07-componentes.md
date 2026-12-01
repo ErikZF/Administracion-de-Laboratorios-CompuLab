@@ -21,6 +21,7 @@ flowchart TB
     subgraph application["compulab.application"]
         UC04["AssignShiftUseCase"]
         UC09["ReserveMachineUseCase"]
+        UCM["ManageReservationUseCase"]
         UC10["ReleaseNoShowReservationsUseCase"]
         UC07["MarkUncoveredShiftsUseCase"]
         UC08["ChangeMachineStatusUseCase"]
@@ -31,7 +32,7 @@ flowchart TB
     subgraph domain["compulab.domain"]
         Svc["Servicios de dominio"]
         Ent["Entidades y objetos de valor"]
-        Ports["ports.py: 4 puertos externos + 9 repositorios"]
+        Ports["ports.py: 5 puertos externos (incl. UnitOfWork) + 9 repositorios"]
     end
 
     subgraph infra["compulab.infrastructure"]
@@ -55,6 +56,7 @@ flowchart TB
     Seed --> Ext
     Routes --> UC04
     Routes --> UC09
+    Routes --> UCM
     Routes --> UC12
     Routes --> UC08
     Routes --> UC06
@@ -64,11 +66,13 @@ flowchart TB
     UC07 --> Svc
     UC09 --> Svc
     UC12 --> Svc
+    UCM --> Ent
     UC10 --> Ent
     UC08 --> Ent
     UC06 --> Ent
     UC04 --> Ports
     UC09 --> Ports
+    UCM --> Ports
     UC10 --> Ports
     UC07 --> Ports
     UC12 --> Ports
@@ -95,21 +99,23 @@ flowchart TB
 | `PayrollConsolidationDomainService` | `consolidate_month(year, month, assistants, attendance_records, tariff_policy, shifts_by_id, prior_week_records) -> (lines, total_payout, total_excess_hours)` | Entidades, `TariffPolicy` |
 | `AssignShiftUseCase` | `execute(AssignShiftCommand) -> AssignShiftResult` | 4 repositorios, `ClockPort`, `NotificationPort` |
 | `ReserveMachineUseCase` | `execute(ReserveMachineCommand) -> ReserveMachineResult` | 4 repositorios, `ClockPort`, `IdentityDirectoryPort`, `NotificationPort` |
-| `ReleaseNoShowReservationsUseCase` | `execute() -> ReleaseNoShowResult` | `ReservationRepository`, `ClockPort`, `NotificationPort` |
-| `MarkUncoveredShiftsUseCase` | `execute() -> MarkUncoveredShiftsResult` (turnos pasados a `UNCOVERED` y reservas canceladas) | `ShiftRepository`, `AttendanceRepository`, `CoordinatorRepository`, `ReservationRepository`, `ClockPort`; opcionales `NotificationPort`, `LaboratoryRepository`, `AssistantRepository`, `MonthlyClosureRepository`; `is_slot_covered` |
-| `ChangeMachineStatusUseCase` | `execute`, `mark_out_of_service`, `mark_repaired` con `ChangeMachineStatusCommand(machine_id, actor_id)` `-> ChangeMachineStatusResult` (máquina y reservas canceladas) | 6 repositorios (máquinas, reservas, turnos, marcas, asistentes, coordinadores), `ClockPort`; opcionales `NotificationPort`, `LaboratoryRepository` |
-| `RecordAttendanceUseCase` | `check_in(CheckInCommand)`, `check_out(CheckOutCommand) -> RecordAttendanceResult` | `AssistantRepository`, `ShiftRepository`, `AttendanceRepository`, `ClockPort` |
-| `CloseMonthUseCase` | `execute(CloseMonthCommand) -> CloseMonthResult` | 6 repositorios, `BecasFileExportPort`, `NotificationPort`, `ClockPort` |
+| `ManageReservationUseCase` | `check_in(CheckInReservationCommand)`, `cancel(CancelReservationCommand)`, `complete(CompleteReservationCommand) -> ManageReservationResult` | `ReservationRepository`, `ShiftRepository`, `AttendanceRepository`, `CoordinatorRepository`, `ClockPort`, `UnitOfWork` |
+| `ReleaseNoShowReservationsUseCase` | `execute() -> ReleaseNoShowResult` (verifica cobertura con marca antes de culpar al estudiante; si no hubo asistente, cancela por sistema y avisa a coordinadores) | `ReservationRepository`, `ClockPort`, `NotificationPort`; opcionales `ShiftRepository`, `AttendanceRepository`, `CoordinatorRepository`, `LaboratoryRepository` |
+| `MarkUncoveredShiftsUseCase` | `execute() -> MarkUncoveredShiftsResult` (turnos pasados a `UNCOVERED` y reservas canceladas) | `ShiftRepository`, `AttendanceRepository`, `CoordinatorRepository`, `ReservationRepository`, `ClockPort`, `UnitOfWork`; opcionales `NotificationPort`, `LaboratoryRepository`, `AssistantRepository`, `MonthlyClosureRepository`; `is_slot_covered` |
+| `ChangeMachineStatusUseCase` | `execute`, `mark_out_of_service`, `mark_repaired` con `ChangeMachineStatusCommand(machine_id, actor_id)` `-> ChangeMachineStatusResult` (máquina y reservas canceladas) | 6 repositorios (máquinas, reservas, turnos, marcas, asistentes, coordinadores), `ClockPort`, `UnitOfWork`; opcionales `NotificationPort`, `LaboratoryRepository` |
+| `RecordAttendanceUseCase` | `check_in(CheckInCommand)`, `check_out(CheckOutCommand)`, `admin_close_open_record(AdminCloseAttendanceCommand) -> RecordAttendanceResult` | `AssistantRepository`, `ShiftRepository`, `AttendanceRepository`, `ClockPort`; opcionales `CoordinatorRepository`, `NotificationPort` |
+| `CloseMonthUseCase` | `execute(CloseMonthCommand) -> CloseMonthResult` | 6 repositorios, `BecasFileExportPort`, `NotificationPort`, `ClockPort`, `UnitOfWork` |
 
 ### 2.2 Puertos y adaptadores
 
 | Puerto (`ports.py`) | Producción | Desarrollo | Pruebas de contrato |
 | :--- | :--- | :--- | :--- |
 | 9 repositorios (`CoordinatorRepository` ... `MonthlyClosureRepository`) | `Postgres*Repository` | `Sqlite*Repository` | `InMemory*Repository` |
+| `UnitOfWork` | `PostgresDatabase` (`transaction()`) | `SqliteDatabase` (`transaction()`) | `NoOpUnitOfWork` |
 | `ClockPort` | `SystemClock`, o `PostgresClock` con `COMPULAB_CLOCK=demo` | `SqliteClock` o `SystemClock` | `FakeClock` |
-| `NotificationPort` | `SpyNotificationAdapter` (avisos en pantalla); correo en diseño | `SpyNotificationAdapter` | `SpyNotificationAdapter` |
+| `NotificationPort` | `PostgresNotificationAdapter` (tabla `notifications`, migración `004`) | `SqliteNotificationAdapter` | `InMemoryNotificationAdapter` |
 | `BecasFileExportPort` | `CsvBecasFileExporter` | `CsvBecasFileExporter` | `CsvBecasFileExporter` |
-| `IdentityDirectoryPort` | `FakeIdentityDirectory` cargado por la semilla; OIDC o LDAP en diseño | `FakeIdentityDirectory` | `FakeIdentityDirectory` |
+| `IdentityDirectoryPort` | `StaticIdentityDirectory` cargado por la semilla; OIDC o LDAP en diseño | `StaticIdentityDirectory` | `StaticIdentityDirectory` |
 
 ### 2.3 Infraestructura de plataforma
 
@@ -130,32 +136,43 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    Main["main.tsx"] --> AppT["App.tsx: sesión, rol, tema, sondeo de /api/state"]
-    AppT --> Top["Topbar.tsx"]
-    AppT --> Toast["ToastRegion.tsx"]
-    AppT --> Login["LoginView"]
-    AppT --> Stu["StudentView (CU-09)"]
-    AppT --> Asi["AssistantView (CU-06, CU-08, CU-10)"]
-    AppT --> Coo["CoordinatorView (CU-04)"]
-    AppT --> Sup["SupportView (CU-04, CU-12)"]
-    Stu --> Plan["LabFloorplan.tsx"]
+    Main["main.tsx"] --> AppT["App.tsx: sesión, rol, tema, título dinámico, sondeo de /api/state"]
+    AppT --> Top["components/Topbar.tsx"]
+    AppT --> Toast["components/ToastRegion.tsx"]
+    AppT --> Mod["components/Modals.tsx"]
+    AppT --> Login["views/LoginView.tsx"]
+    AppT --> Stu["views/StudentView.tsx (CU-09)"]
+    AppT --> Asi["views/AssistantView.tsx (CU-06, CU-08, CU-10)"]
+    AppT --> Coo["views/CoordinatorView.tsx (CU-04)"]
+    AppT --> Sup["views/SupportView.tsx (CU-04, CU-12)"]
+    Stu --> Plan["components/LabFloorplan.tsx"]
     Asi --> Plan
-    Coo --> Sched["SchedulePlanner.tsx"]
-    Sup --> Sched
     AppT --> Client["api/client.ts"]
-    Client -->|"JSON /api/*"| API["API Flask"]
+    Client -->|"JSON + Bearer /api/*"| API["API Flask"]
 ```
 
-| Módulo | Responsabilidad |
+La carpeta `frontend/src/` consta exactamente de 18 archivos fuente:
+
+| Archivo (`frontend/src/`) | Responsabilidad |
 | :--- | :--- |
-| `api/client.ts` | Una función por endpoint; normaliza errores al formato `{error, code}`. |
-| `types/api.ts` | Tipos de las respuestas; espejo de `contracts/types.ts`. |
-| `utils/rules.ts` | Repite en el cliente las reglas visibles (duraciones válidas, horas semanales, checklist de turno) para avisar antes de enviar. El servidor sigue siendo quien decide. |
-| `utils/errors.ts` | Traduce cada `code` del backend a título y sugerencia en ES/EN. |
-| `utils/time.ts`, `utils/format.ts` | Fechas, horas y montos con la hora del servidor. |
-| `utils/notifications.ts` | Filtra los avisos que le tocan a cada usuario. |
-| `components/ui.tsx`, `Icon.tsx`, `Modals.tsx` | Primitivas accesibles (pestañas, medidor, diálogos) e íconos SVG propios. |
-| `i18n/` | Diccionario tipado ES/EN y contexto de idioma. |
+| `main.tsx` | Punto de entrada React (`createRoot`) y proveedor de idioma (`LanguageProvider`). |
+| `App.tsx` | Shell principal: autenticación con token Bearer, enrutamiento por rol, `document.title` dinámico por vista, tema claro/oscuro y sondeo de `GET /api/state`. |
+| `styles.css` | Tokens de diseño, tema claro/oscuro, estilos responsivos y foco accesible (sin dependencias externas). |
+| `vite-env.d.ts` | Declaraciones de tipos de Vite para TypeScript 7 (importaciones CSS con efecto lateral). |
+| `api/client.ts` | Cliente HTTP tipado por endpoint: adjunta `Authorization: Bearer <token>` y normaliza errores `{error, code}`. |
+| `types/api.ts` | Contratos TypeScript de respuestas y DTOs; espejo de `contracts/types.ts`. |
+| `utils/format.ts` | Formateo de fechas, horas, duraciones y montos en colones (`CRC`). |
+| `i18n/LanguageContext.tsx` | Contexto React y hook `useLanguage()` para alternar ES/EN. |
+| `i18n/translations.ts` | Diccionario tipado ES (tratamiento formal «usted») / EN. |
+| `components/Topbar.tsx` | Barra superior con identidad del usuario, cambio de idioma/tema y cierre de sesión. |
+| `components/ToastRegion.tsx` | Región `aria-live` para avisos transitorios y errores. |
+| `components/Modals.tsx` | Diálogos nativos accesibles, incluido el modal de confirmación irreversible de cierre mensual. |
+| `components/LabFloorplan.tsx` | Plano interactivo de estaciones del laboratorio con leyenda de estado y selección de equipo. |
+| `views/LoginView.tsx` | Inicio de sesión por correo o carné/ID institucional (`POST /api/auth/login`). |
+| `views/StudentView.tsx` | Flujo de reserva de equipo (CU-09), consulta de horas semanales y cancelación. |
+| `views/AssistantView.tsx` | Marcado de entrada/salida (CU-06), registro de llegadas (CU-10) y reporte de equipos fuera de servicio (CU-08). |
+| `views/CoordinatorView.tsx` | Calendario semanal de 7 días (`07:00–21:00`, incluidos sábado y domingo) y asignación de turnos (CU-04) con navegación por teclado WAI-ARIA en pestañas. |
+| `views/SupportView.tsx` | Supervisión global de laboratorios, tarjeta de política tarifaria vigente, vista previa de pago estimado, cierre mensual con confirmación (CU-12) y descarga del CSV de Becas. |
 
 ## 4. Pipeline de CI/CD
 

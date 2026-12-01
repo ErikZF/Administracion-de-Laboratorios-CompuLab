@@ -27,13 +27,14 @@ Para cada patrón indicamos el problema que resuelve aquí y dónde está en el 
 
 | Patrón | Problema | Dónde |
 | :--- | :--- | :--- |
-| Inyección de dependencias por constructor | Cambiar reloj, avisos, exportador o repositorios en pruebas. | Constructores de los siete casos de uso en `use_cases.py`. |
-| Comando / DTO | Entrada y salida de los casos de uso sin exponer Flask ni entidades mutables al exterior. | `application/dtos.py` (`@dataclass(frozen=True)`). |
-| Estrategia (política) | El cálculo del pago depende de una política que cambia cada semestre. | `TariffPolicy.calculate_pay`, elegida por vigencia con `get_effective_for`. |
+| Inyección de dependencias por constructor | Cambiar reloj, avisos, exportador, unidad de trabajo o repositorios en pruebas. | Constructores de los ocho casos de uso en `use_cases.py`. |
+| Comando / DTO | Entrada inmutable y resultados tipados de los casos de uso; internamente los resultados entregan entidades del dominio a los serializadores del adaptador web (`serializers.py`), que las proyectan a DTOs JSON inmutables sobre HTTP sin exponer entidades mutables a clientes externos. | `application/dtos.py` (`@dataclass(frozen=True)`) y `web/serializers.py`. |
+| Objeto de valor / Política por vigencia (Effective-Dated Policy) | El cálculo del pago depende de tarifas y recargos configurables por fecha de vigencia sin condicionales rígidos ni redespliegues. | `TariffPolicy.calculate_pay`, seleccionada por fecha con `TariffPolicyRepository.get_effective_for`. |
+| Unidad de trabajo (`UnitOfWork`) | Garantizar atomicidad todo-o-nada en casos de uso con múltiples escrituras en BD. | `UnitOfWork` en `domain/ports.py`; `transaction()` en `SqliteDatabase` y `PostgresDatabase`, usado por `ChangeMachineStatusUseCase`, `MarkUncoveredShiftsUseCase`, `CloseMonthUseCase` y `ManageReservationUseCase`. |
 | Transiciones protegidas (variante simple de State) | Evitar cambios ilegales como completar una reserva que nunca tuvo llegada. | Métodos `check_in`, `release_no_show`, `cancel_by_*`, `complete`, `mark_uncovered`, `resign`... que revisan el estado actual. |
 | Cláusula de guarda | Fallar temprano con un error específico por regla. | `assign_shift`, `reserve_machine`, `CloseMonthUseCase.execute`. |
 | Traductor de errores | Que una violación de restricción de PostgreSQL llegue al usuario como la misma regla de negocio y no como 500. | `translate_db_error` en `postgres_repos.py`; `ERROR_MAPPING` en `serializers.py`. |
-| Doble de prueba (fake, spy) | Probar contratos sin base de datos, red ni reloj. | `FakeClock`, `SpyNotificationAdapter`, `FakeIdentityDirectory`, `InMemory*Repository`. |
+| Doble de prueba (fake, spy) | Probar contratos sin base de datos, red ni reloj. | `FakeClock`, `InMemoryNotificationAdapter` (alias `SpyNotificationAdapter`), `StaticIdentityDirectory`, `InMemory*Repository`, `NoOpUnitOfWork`. |
 | Fábrica | Elegir backend de persistencia por URL. | `open_store`, `open_postgres_store`, `open_sqlite_store`. |
 
 ## 4. Operación
@@ -48,4 +49,4 @@ Para cada patrón indicamos el problema que resuelve aquí y dónde está en el 
 
 ## 5. Funciones de aptitud como gobierno de la arquitectura
 
-FF-01 (capas), FF-02 (pureza del dominio y la aplicación) y FF-03 (atributos privados) analizan el AST en `src/compulab/fitness/checks.py` y fallan el build desde `scripts/check.py`. Cada una tiene una prueba que le planta una violación ([capítulo 03](03-atributos-calidad.md)). Son la forma de que los patrones de las secciones 1 y 2 no se degraden con el tiempo.
+FF-01 (capas y lista blanca de dominio), FF-02 (pureza del dominio y la aplicación con resolución de alias), FF-03 (atributos privados y prohibición de `setattr` en todo `domain/`) y FF-04 (rutas web delegando escrituras solo a casos de uso) analizan el AST en `src/compulab/fitness/checks.py` y fallan el build desde `scripts/check.py`. Cada una tiene una prueba que le planta una violación ([capítulo 03](03-atributos-calidad.md)). Son la forma de que los patrones de las secciones 1 y 2 no se degraden con el tiempo.
